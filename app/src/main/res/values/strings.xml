@@ -152,4 +152,7 @@
     <string name="sub_usage">%1$s از %2$s</string>
     <string name="sub_expire_days">%1$d روز باقی‌مانده</string>
     <string name="sub_expired">منقضی شده</string>
+    <string name="cancel_ping">لغو تست</string>
+    <string name="stop_ping">توقف</string>
+    <string name="ping_cancelled">تست پینگ لغو شد</string>
 </resources>

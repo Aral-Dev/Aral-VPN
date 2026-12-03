@@ -152,4 +152,7 @@
     <string name="sub_usage">%1$s of %2$s</string>
     <string name="sub_expire_days">%1$d days left</string>
     <string name="sub_expired">Expired</string>
+    <string name="cancel_ping">Cancel test</string>
+    <string name="stop_ping">Stop</string>
+    <string name="ping_cancelled">Ping test cancelled</string>
 </resources>

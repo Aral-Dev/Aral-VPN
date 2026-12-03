@@ -33,10 +33,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -181,33 +181,29 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
             SitePingCard(
                 sitePings = sitePings,
                 running = siteRunning,
-                onStart = { viewModel.pingSites() }
+                onStart = { viewModel.pingSites() },
+                onCancel = { viewModel.cancelPing() }
             )
         }
 
         // One-tap fastest server (real delay through each node)
         item {
             FilledTonalButton(
-                onClick = { viewModel.autoSelectFastest() },
-                enabled = !fastestRunning && profiles.isNotEmpty(),
+                onClick = {
+                    if (fastestRunning) viewModel.cancelPing() else viewModel.autoSelectFastest()
+                },
+                enabled = fastestRunning || profiles.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (fastestRunning) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.Bolt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (fastestRunning) Icons.Filled.Close else Icons.Filled.Bolt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(
-                        if (fastestRunning) R.string.fastest_running else R.string.fastest_server
+                        if (fastestRunning) R.string.cancel_ping else R.string.fastest_server
                     ),
                     maxLines = 1
                 )
@@ -358,7 +354,8 @@ private fun MetricDivider() {
 private fun SitePingCard(
     sitePings: Map<String, Int>,
     running: Boolean,
-    onStart: () -> Unit
+    onStart: () -> Unit,
+    onCancel: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -380,12 +377,11 @@ private fun SitePingCard(
                 )
                 Spacer(Modifier.weight(1f))
                 TextButton(
-                    onClick = onStart,
-                    enabled = !running,
+                    onClick = if (running) onCancel else onStart,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (running) stringResource(R.string.site_ping_running)
+                        text = if (running) stringResource(R.string.stop_ping)
                         else stringResource(R.string.site_ping_start),
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1

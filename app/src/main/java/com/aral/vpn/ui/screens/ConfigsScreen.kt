@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -187,29 +189,45 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                     darkTheme = settings.darkTheme,
                     onToggle = { viewModel.toggleTheme() }
                 )
-                FilledTonalButton(
-                    onClick = { viewModel.pingAll() },
-                    enabled = !pingingAll && pingingSubName == null,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    if (pingingAll) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
+                if (pingingAll || pingingSubName != null) {
+                    // Cancel is always reachable while a test is running.
+                    FilledTonalButton(
+                        onClick = { viewModel.cancelPing() },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
-                    } else {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.cancel_ping),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { viewModel.pingAll() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
                         Icon(
                             Icons.Filled.NetworkCheck,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.ping_all),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.ping_all),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
 
@@ -249,6 +267,7 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                             },
                             onSync = { viewModel.syncSubscription(group.name) },
                             onPingGroup = { viewModel.pingSubscription(group.name) },
+                            onCancelPing = { viewModel.cancelPing() },
                             onSelect = { viewModel.selectProfile(it) },
                             onPing = { viewModel.pingProfile(it) },
                             onDelete = { viewModel.deleteProfile(it) },
@@ -389,6 +408,7 @@ private fun GroupSection(
     onToggle: () -> Unit,
     onSync: () -> Unit,
     onPingGroup: () -> Unit,
+    onCancelPing: () -> Unit,
     onSelect: (String) -> Unit,
     onPing: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -454,11 +474,16 @@ private fun GroupSection(
                             )
                         }
                     }
-                    IconButton(onClick = onPingGroup, enabled = pingEnabled || pinging) {
+                    IconButton(
+                        onClick = if (pinging) onCancelPing else onPingGroup,
+                        enabled = pingEnabled || pinging
+                    ) {
                         if (pinging) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cancel_ping),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
                             )
                         } else {
                             Icon(

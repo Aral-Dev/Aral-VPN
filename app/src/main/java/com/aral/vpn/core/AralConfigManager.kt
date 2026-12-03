@@ -61,7 +61,7 @@ object AralConfigManager {
     /** Full runtime config with the `tun` inbound for VPN mode. */
     fun buildVpnConfig(profile: ProxyProfile, settings: AppSettings): String {
         val root = baseTemplate()
-        configureInbounds(root, settings, withTun = true)
+        configureInbounds(root, withTun = true, socksPort = settings.socksPort)
         configureDnsAndRouting(root, settings)
         root.put("outbounds", buildOutbounds(profile))
         return root.toString()
@@ -70,7 +70,11 @@ object AralConfigManager {
     /** Minimal config for real-delay tests (no tun/dns/stats — like v2rayNG speedtest). */
     fun buildSpeedtestConfig(profile: ProxyProfile, settings: AppSettings): String {
         val root = baseTemplate()
-        configureInbounds(root, settings, withTun = false)
+        // Every delay test starts its own temporary Xray instance. They MUST NOT
+        // share the app's SOCKS port: with a fixed port the second parallel test
+        // fails to bind ("address already in use") and the whole batch errors out.
+        // This was the bug behind "pinging a subscription fails, single pings work".
+        configureInbounds(root, withTun = false, socksPort = freePort(settings.socksPort))
         val outbounds = buildOutbounds(profile)
         for (i in 0 until outbounds.length()) outbounds.getJSONObject(i).remove("mux")
         root.put("outbounds", outbounds)
@@ -109,7 +113,18 @@ object AralConfigManager {
         return root
     }
 
-    private fun configureInbounds(root: JSONObject, settings: AppSettings, withTun: Boolean) {
+    /** A loopback port that is free right now, for one delay-test instance. */
+    private fun freePort(fallback: Int): Int = runCatching {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use {
+            it.localPort
+        }
+    }.getOrDefault(fallback)
+
+    private fun configureInbounds(
+        root: JSONObject,
+        withTun: Boolean,
+        socksPort: Int
+    ) {
         val inbounds = JSONArray()
 
         val sniffing = JSONObject()
@@ -120,7 +135,7 @@ object AralConfigManager {
         val socks = JSONObject()
             .put("tag", "socks-in")
             .put("listen", "127.0.0.1")
-            .put("port", settings.socksPort)
+            .put("port", socksPort)
             .put("protocol", "socks")
             .put(
                 "settings",

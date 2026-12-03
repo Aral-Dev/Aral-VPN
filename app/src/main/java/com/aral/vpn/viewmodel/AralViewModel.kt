@@ -23,7 +23,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -96,6 +99,11 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _fastestRunning = MutableStateFlow(false)
     val fastestRunning: StateFlow<Boolean> = _fastestRunning.asStateFlow()
+
+    /** Ping work is tracked so the UI can cancel a long test at any moment. */
+    private var pingJob: Job? = null
+    private var fastestJob: Job? = null
+    private var sitePingJob: Job? = null
 
     // -------------------------------------------------------- service events
 
@@ -461,31 +469,56 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pingAll() {
         if (_pingAllRunning.value || _pingingSubName.value != null) return
-        viewModelScope.launch {
+        pingJob = viewModelScope.launch {
             _pingAllRunning.value = true
             try {
                 val targets = _profiles.value
                 val results = mutableMapOf<String, Int>()
                 // Small parallel batches, like v2rayNG's real-ping with concurrency.
                 targets.chunked(4).forEach { batch ->
+                    ensureActive()
                     batch.forEach { p ->
                         _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
                     }
                     batch.map { p ->
-                        async(Dispatchers.IO) {
-                            val ms = AralCoreManager.measureDelay(
-                                p, _settings.value, _settings.value.testUrl
-                            )
-                            p.id to ms.toInt()
-                        }
+                        async(Dispatchers.IO) { p.id to measureDelayMs(p) }
                     }.awaitAll().forEach { (id, ms) -> results[id] = ms }
                     _pings.value = _pings.value + results
                 }
                 _pings.value = _pings.value + results
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _pingAllRunning.value = false
+                pingJob = null
             }
         }
+    }
+
+    private fun measureDelayMs(profile: ProxyProfile): Int =
+        AralCoreManager.measureDelay(
+            profile, _settings.value, _settings.value.testUrl
+        ).toInt()
+
+    /**
+     * Stops every running ping/fastest-server test and drops the pending dots.
+     * Several native delay tests can take a while, so the user must be able to
+     * abort them instead of waiting for the whole list.
+     */
+    fun cancelPing() {
+        pingJob?.cancel()
+        fastestJob?.cancel()
+        sitePingJob?.cancel()
+        pingJob = null
+        fastestJob = null
+        sitePingJob = null
+        _pingAllRunning.value = false
+        _pingingSubName.value = null
+        _fastestRunning.value = false
+        _sitePingRunning.value = false
+        _pings.value = _pings.value.filterValues { it != AralCoreManager.PING_TESTING }
+        _sitePings.value = _sitePings.value.filterValues { it != AralCoreManager.PING_TESTING }
+        postMessage(appContext.getString(R.string.ping_cancelled))
     }
 
     /** Pings only the configs that belong to one subscription group. */
@@ -493,27 +526,26 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         if (_pingingSubName.value != null || _pingAllRunning.value) return
         val targets = _profiles.value.filter { it.source == "sub" && it.groupName == name }
         if (targets.isEmpty()) return
-        viewModelScope.launch {
+        pingJob = viewModelScope.launch {
             _pingingSubName.value = name
             try {
                 val results = mutableMapOf<String, Int>()
                 targets.chunked(4).forEach { batch ->
+                    ensureActive()
                     batch.forEach { p ->
                         _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
                     }
                     batch.map { p ->
-                        async(Dispatchers.IO) {
-                            val ms = AralCoreManager.measureDelay(
-                                p, _settings.value, _settings.value.testUrl
-                            )
-                            p.id to ms.toInt()
-                        }
+                        async(Dispatchers.IO) { p.id to measureDelayMs(p) }
                     }.awaitAll().forEach { (id, ms) -> results[id] = ms }
                     _pings.value = _pings.value + results
                 }
                 _pings.value = _pings.value + results
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _pingingSubName.value = null
+                pingJob = null
             }
         }
     }
@@ -534,19 +566,15 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             postMessage(appContext.getString(R.string.error_no_configs))
             return
         }
-        viewModelScope.launch {
+        fastestJob = viewModelScope.launch {
             _fastestRunning.value = true
             try {
                 var best: ProxyProfile? = null
                 var bestMs = Int.MAX_VALUE
                 targets.chunked(4).forEach { batch ->
+                    ensureActive()
                     val results = batch.map { p ->
-                        async(Dispatchers.IO) {
-                            val ms = AralCoreManager.measureDelay(
-                                p, _settings.value, _settings.value.testUrl
-                            ).toInt()
-                            p to ms
-                        }
+                        async(Dispatchers.IO) { p to measureDelayMs(p) }
                     }.awaitAll()
                     _pings.value = _pings.value + results.associate { it.first.id to it.second }
                     results.forEach { (profile, ms) ->
@@ -565,8 +593,11 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     postMessage(appContext.getString(R.string.fastest_failed))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } finally {
                 _fastestRunning.value = false
+                fastestJob = null
             }
         }
     }
@@ -576,18 +607,25 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         val profile = _selectedProfile.value
             ?: _profiles.value.firstOrNull()
             ?: run { postMessage(appContext.getString(R.string.error_no_configs)); return }
-        viewModelScope.launch {
+        sitePingJob = viewModelScope.launch {
             _sitePingRunning.value = true
-            val results = mutableMapOf<String, Int>()
-            AralCoreManager.PING_SITES.forEach { (name, url) ->
-                _sitePings.value = results.toMap() + (name to AralCoreManager.PING_TESTING)
-                val ms = withContext(Dispatchers.IO) {
-                    AralCoreManager.measureDelay(profile, _settings.value, url)
+            try {
+                val results = mutableMapOf<String, Int>()
+                AralCoreManager.PING_SITES.forEach { (name, url) ->
+                    ensureActive()
+                    _sitePings.value = results.toMap() + (name to AralCoreManager.PING_TESTING)
+                    val ms = withContext(Dispatchers.IO) {
+                        AralCoreManager.measureDelay(profile, _settings.value, url)
+                    }
+                    results[name] = ms.toInt()
+                    _sitePings.value = results.toMap()
                 }
-                results[name] = ms.toInt()
-                _sitePings.value = results.toMap()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _sitePingRunning.value = false
+                sitePingJob = null
             }
-            _sitePingRunning.value = false
         }
     }
 

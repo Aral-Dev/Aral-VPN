@@ -218,12 +218,21 @@ object AralCoreManager {
      * builds a minimal config and asks the core to time an HTTP request.
      */
     fun measureDelay(profile: ProxyProfile, settings: AppSettings, testUrl: String): Long {
-        return try {
-            val config = AralConfigManager.buildSpeedtestConfig(profile, settings)
-            Libv2ray.measureOutboundDelay(config, testUrl)
-        } catch (t: Throwable) {
-            -1L
+        val url = testUrl.ifBlank { "https://www.gstatic.com/generate_204" }
+        // One retry: a handshake that fails because the network stack was still
+        // tearing down the previous test instance recovers on the second try.
+        repeat(2) { attempt ->
+            val ms = try {
+                val config = AralConfigManager.buildSpeedtestConfig(profile, settings)
+                Libv2ray.measureOutboundDelay(config, url)
+            } catch (t: Throwable) {
+                appendLog("delay test error (${profile.name}): ${t.message}")
+                -1L
+            }
+            if (ms > 0) return ms
+            if (attempt == 0) runCatching { Thread.sleep(150) }
         }
+        return -1L
     }
 
     // ------------------------------------------------------------------- log

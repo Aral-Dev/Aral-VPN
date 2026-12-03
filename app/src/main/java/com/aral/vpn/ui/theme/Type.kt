@@ -2,32 +2,85 @@ package com.aral.vpn.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.aral.vpn.R
 
 /**
- * Brand fonts (Poppins/Vazirmatn) are not bundled — FontFamily.Default
- * renders the system Persian/Arabic font correctly in both FA and EN.
+ * Bodoni Moda — the brand typeface for Latin text (headings, titles, server
+ * names). It is a high-contrast Didone serif, so it is used where it reads as
+ * a statement: brand header, screen titles, card titles and big numbers.
+ *
+ * Bodoni Moda has no Arabic/Persian glyphs. Android's text layout falls back
+ * per glyph to the system Persian font, so Persian strings keep rendering in
+ * the system typeface while the English UI uses Bodoni — no language check
+ * needed and no missing-glyph boxes.
  */
+val BodoniModa = FontFamily(
+    Font(R.font.bodoni_moda_regular, FontWeight.Normal),
+    Font(R.font.bodoni_moda_medium, FontWeight.Medium),
+    Font(R.font.bodoni_moda_medium, FontWeight.SemiBold),
+    Font(R.font.bodoni_moda_bold, FontWeight.Bold)
+)
+
+/** Body/label text: default family (best Persian legibility at small sizes). */
 val AralTypography = Typography(
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+    displayLarge = TextStyle(
+        fontFamily = BodoniModa,
         fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp
+        fontSize = 54.sp,
+        lineHeight = 60.sp,
+        letterSpacing = (-0.5).sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.Bold,
+        fontSize = 42.sp,
+        lineHeight = 48.sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 36.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 23.sp,
+        lineHeight = 29.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = BodoniModa,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = BodoniModa,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
+        fontSize = 17.sp,
+        lineHeight = 23.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = BodoniModa,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
+        fontSize = 15.sp,
+        lineHeight = 21.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.Default,
