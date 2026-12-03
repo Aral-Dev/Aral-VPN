@@ -155,4 +155,13 @@
     <string name="cancel_ping">لغو تست</string>
     <string name="stop_ping">توقف</string>
     <string name="ping_cancelled">تست پینگ لغو شد</string>
+
+    <!-- v2.5.0 -->
+    <string name="public_sub">ساب عمومی</string>
+    <string name="public_sub_empty">هنوز کانفیگ عمومی دریافت نشده؛ دکمهٔ به‌روزرسانی را بزنید.</string>
+    <string name="public_sub_loading">در حال دریافت کانفیگ‌های عمومی…</string>
+    <string name="public_sub_failed">دریافت ساب عمومی ناموفق بود</string>
+    <string name="ping_progress">%1$d از %2$d</string>
+    <string name="connection_graph">وضعیت اتصال</string>
+    <string name="graph_idle">پس از اتصال، نمودار زنده</string>
 </resources>

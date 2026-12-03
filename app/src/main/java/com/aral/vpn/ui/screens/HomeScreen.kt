@@ -64,6 +64,7 @@ import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.components.ConnectButton
+import com.aral.vpn.ui.components.ConnectionGraphCard
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.StatusChip
 import com.aral.vpn.ui.components.ThemeToggle
@@ -82,8 +83,7 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val seconds by viewModel.timerSeconds.collectAsState()
     val up by viewModel.upSpeed.collectAsState()
     val down by viewModel.downSpeed.collectAsState()
-    val sitePings by viewModel.sitePings.collectAsState()
-    val siteRunning by viewModel.sitePingRunning.collectAsState()
+    val speedHistory by viewModel.speedHistory.collectAsState()
     val fastestRunning by viewModel.fastestRunning.collectAsState()
 
     // VPN permission flow
@@ -148,7 +148,7 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                     text = stringResource(R.string.app_name),
                     // Always Latin, so the serif brand face applies in both languages.
                     style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = com.aral.vpn.ui.theme.BodoniModa
+                        fontFamily = com.aral.vpn.ui.theme.AralSerif
                     )
                 )
                 Spacer(Modifier.weight(1f))
@@ -179,13 +179,13 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
             )
         }
 
-        // Multi-site real-ping card (Google / Cloudflare / YouTube / Gemini / Apple / Samsung)
+        // Live connection graph (moved from the old site-ping card)
         item {
-            SitePingCard(
-                sitePings = sitePings,
-                running = siteRunning,
-                onStart = { viewModel.pingSites() },
-                onCancel = { viewModel.cancelPing() }
+            ConnectionGraphCard(
+                samples = speedHistory,
+                connected = connState == ConnState.CONNECTED,
+                download = down,
+                upload = up
             )
         }
 
@@ -353,84 +353,3 @@ private fun MetricDivider() {
     )
 }
 
-@Composable
-private fun SitePingCard(
-    sitePings: Map<String, Int>,
-    running: Boolean,
-    onStart: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.site_ping_title),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = if (running) onCancel else onStart,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = if (running) stringResource(R.string.stop_ping)
-                        else stringResource(R.string.site_ping_start),
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            AralCoreManager.PING_SITES.chunked(2).forEach { rowSites ->
-                Row(Modifier.fillMaxWidth()) {
-                    rowSites.forEach { (name, _) ->
-                        SitePingCell(
-                            name = name,
-                            ms = sitePings[name],
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (rowSites.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SitePingCell(name: String, ms: Int?, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.padding(vertical = 5.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        PingDot(ms)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = formatPing(ms),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                textDirection = TextDirection.Ltr
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-    }
-}

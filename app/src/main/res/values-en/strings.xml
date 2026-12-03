@@ -155,4 +155,13 @@
     <string name="cancel_ping">Cancel test</string>
     <string name="stop_ping">Stop</string>
     <string name="ping_cancelled">Ping test cancelled</string>
+
+    <!-- v2.5.0 -->
+    <string name="public_sub">Public subscription</string>
+    <string name="public_sub_empty">Public configs are not loaded yet — tap refresh.</string>
+    <string name="public_sub_loading">Fetching public configs…</string>
+    <string name="public_sub_failed">Could not fetch the public subscription</string>
+    <string name="ping_progress">%1$d of %2$d</string>
+    <string name="connection_graph">Connection</string>
+    <string name="graph_idle">Live graph appears once connected</string>
 </resources>

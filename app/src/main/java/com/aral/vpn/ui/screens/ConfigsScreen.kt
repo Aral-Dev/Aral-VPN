@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.R
 import com.aral.vpn.core.ProxyProfile
+import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.ui.components.ConfigCard
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
@@ -78,8 +79,13 @@ private data class ServerGroup(
     val name: String,
     val profiles: List<ProxyProfile>,
     val syncable: Boolean,
-    val emptyText: String = ""
+    val emptyText: String = "",
+    /** Group key stored on the profiles; defaults to the shown name. */
+    val groupKey: String = name
 )
+
+/** Group id of the built-in public list (kept out of the user's own subs). */
+private const val PUBLIC_GROUP_ID = "public"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +100,8 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val syncingSubs by viewModel.syncingSubs.collectAsState()
     val pingingSubName by viewModel.pingingSubName.collectAsState()
     val pingingAll by viewModel.pingAllRunning.collectAsState()
+    val syncingPublic by viewModel.syncingPublic.collectAsState()
+    val pingProgress by viewModel.pingProgress.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
@@ -132,6 +140,12 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val bestEmpty = stringResource(R.string.best_ping_empty)
     val manualLabel = stringResource(R.string.group_manual)
 
+    val publicLabel = stringResource(R.string.public_sub)
+    val publicEmpty = stringResource(R.string.public_sub_empty)
+    val publicLoading = stringResource(R.string.public_sub_loading)
+    val publicKey = SubscriptionManager.PUBLIC_SUB_NAME
+    val publicProfiles = subProfiles.filter { SubscriptionManager.isPublicGroup(it.groupName) }
+
     val groups = buildList {
         add(
             ServerGroup(
@@ -140,6 +154,18 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 profiles = bestPingProfiles,
                 syncable = false,
                 emptyText = bestEmpty
+            )
+        )
+        // Built-in public list from the ARAL GitHub repo: always present, never
+        // part of the user's own subscriptions.
+        add(
+            ServerGroup(
+                id = PUBLIC_GROUP_ID,
+                name = publicLabel,
+                profiles = publicProfiles,
+                syncable = true,
+                emptyText = if (syncingPublic) publicLoading else publicEmpty,
+                groupKey = publicKey
             )
         )
         subs.forEach { sub ->
@@ -177,7 +203,17 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                         text = stringResource(R.string.tab_servers),
                         style = MaterialTheme.typography.titleLarge
                     )
-                    if (profiles.isNotEmpty()) {
+                    if (pingingAll && pingProgress.second > 0) {
+                        Text(
+                            text = stringResource(
+                                R.string.ping_progress,
+                                pingProgress.first,
+                                pingProgress.second
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (profiles.isNotEmpty()) {
                         Text(
                             text = stringResource(R.string.servers_count, profiles.size),
                             style = MaterialTheme.typography.labelSmall,
@@ -233,13 +269,38 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
 
             if (profiles.isEmpty() && subs.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.empty_configs),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(32.dp)
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_configs),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        // There is always the built-in public list to fall back on.
+                        FilledTonalButton(
+                            onClick = { viewModel.syncPublicSub() },
+                            enabled = !syncingPublic
+                        ) {
+                            if (syncingPublic) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.public_sub))
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -252,9 +313,10 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                         GroupSection(
                             group = group,
                             expanded = expanded,
-                            syncing = syncingSubName == group.name,
-                            syncEnabled = syncingSubName == null && !syncingSubs,
-                            pinging = pingingSubName == group.name,
+                            syncing = if (group.id == PUBLIC_GROUP_ID) syncingPublic
+                            else syncingSubName == group.groupKey,
+                            syncEnabled = syncingSubName == null && !syncingSubs && !syncingPublic,
+                            pinging = pingingSubName == group.groupKey,
                             pingEnabled = pingingSubName == null && !pingingAll,
                             selectedId = selectedId,
                             pings = pings,
@@ -265,8 +327,11 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                                     expandedGroups + group.id
                                 }
                             },
-                            onSync = { viewModel.syncSubscription(group.name) },
-                            onPingGroup = { viewModel.pingSubscription(group.name) },
+                            onSync = {
+                                if (group.id == PUBLIC_GROUP_ID) viewModel.syncPublicSub()
+                                else viewModel.syncSubscription(group.groupKey)
+                            },
+                            onPingGroup = { viewModel.pingSubscription(group.groupKey) },
                             onCancelPing = { viewModel.cancelPing() },
                             onSelect = { viewModel.selectProfile(it) },
                             onPing = { viewModel.pingProfile(it) },

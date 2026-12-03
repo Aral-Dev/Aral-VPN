@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -34,6 +36,9 @@ import kotlinx.coroutines.launch
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, STOPPING }
 
+/** One tick of live traffic, used by the home-screen connection graph. */
+data class SpeedSample(val down: Long, val up: Long)
+
 /**
  * Single source of truth for the UI. StateFlow-based.
  *
@@ -42,6 +47,21 @@ enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, STOPPING }
  *   Connected/Connecting --disconnect--> Stopping --service--> Disconnected
  */
 class AralViewModel(app: Application) : AndroidViewModel(app) {
+
+    private companion object {
+        /**
+         * Parallel delay tests. Every test spins its own Xray instance, so a
+         * handful at a time keeps the phone responsive and the ports healthy;
+         * a larger number made the tail of long lists fail.
+         */
+        const val PING_CONCURRENCY = 3
+
+        /** Breathing room between waves so the native core can tear down. */
+        const val PING_WAVE_PAUSE_MS = 90L
+
+        /** Points kept for the home-screen connection graph. */
+        const val SPEED_SAMPLES = 48
+    }
 
     private val appContext: Application = getApplication()
     private val store = SettingsStore(appContext)
@@ -78,6 +98,17 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _sitePingRunning = MutableStateFlow(false)
     val sitePingRunning: StateFlow<Boolean> = _sitePingRunning.asStateFlow()
+
+    /** Rolling window of live traffic samples for the connection graph. */
+    private val _speedHistory = MutableStateFlow<List<SpeedSample>>(emptyList())
+    val speedHistory: StateFlow<List<SpeedSample>> = _speedHistory.asStateFlow()
+
+    private val _syncingPublic = MutableStateFlow(false)
+    val syncingPublic: StateFlow<Boolean> = _syncingPublic.asStateFlow()
+
+    /** Tested / total configs of the running delay test (0/0 when idle). */
+    private val _pingProgress = MutableStateFlow(0 to 0)
+    val pingProgress: StateFlow<Pair<Int, Int>> = _pingProgress.asStateFlow()
 
     private val _syncingSubName = MutableStateFlow<String?>(null)
     val syncingSubName: StateFlow<String?> = _syncingSubName.asStateFlow()
@@ -124,13 +155,19 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     _timerSeconds.value = 0
                     _upSpeed.value = 0
                     _downSpeed.value = 0
+                    _speedHistory.value = emptyList()
                 }
                 null -> Unit
                 ConnState.STOPPING -> _connState.value = ConnState.STOPPING
             }
             if (state == ConnState.CONNECTED) {
-                _upSpeed.value = intent.getLongExtra(AralVpnService.EXTRA_UP, 0)
-                _downSpeed.value = intent.getLongExtra(AralVpnService.EXTRA_DOWN, 0)
+                val up = intent.getLongExtra(AralVpnService.EXTRA_UP, 0)
+                val down = intent.getLongExtra(AralVpnService.EXTRA_DOWN, 0)
+                _upSpeed.value = up
+                _downSpeed.value = down
+                // Keep a short rolling window for the animated graph.
+                _speedHistory.value = (_speedHistory.value + SpeedSample(down, up))
+                    .takeLast(SPEED_SAMPLES)
             }
         }
     }
@@ -162,7 +199,13 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             _selectedId.value = store.readSelectedId()
-            refreshProfiles()
+            _profiles.value = ProfileRepository.loadAll(store)
+            updateSelected()
+            // The public list ships with the app: fetch it once when it is missing.
+            val hasPublic = _profiles.value.any {
+                SubscriptionManager.isPublicGroup(it.groupName)
+            }
+            if (!hasPublic) syncPublicSub(silent = true)
         }
     }
 
@@ -251,11 +294,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                 if (errors > 0) {
                     existing += previous.filter { it.groupName.isBlank() }
                 }
-                // Drop configs of subscriptions that were deleted while the sync ran.
+                // Drop configs of subscriptions that were deleted while the sync ran,
+                // but never the built-in public list (it is not a user subscription).
                 val names = subs.map { it.name }.toSet()
                 store.saveProfiles(
                     SettingsStore.KEY_SUB_PROFILES,
-                    existing.filter { it.groupName in names }
+                    existing.filter {
+                        it.groupName in names || SubscriptionManager.isPublicGroup(it.groupName)
+                    }
                 )
                 store.saveSubs(updated)
                 refreshProfiles()
@@ -296,6 +342,47 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                 postMessage(e.message ?: appContext.getString(R.string.sync_sub_fail, name))
             } finally {
                 _syncingSubName.value = null
+            }
+        }
+    }
+
+    /**
+     * Refreshes the built-in public config list kept in the ARAL GitHub repo.
+     * Its configs live under a reserved group, so they behave exactly like a
+     * normal subscription (expand, ping, select) without being user-managed.
+     */
+    fun syncPublicSub(silent: Boolean = false) {
+        if (_syncingPublic.value) return
+        _syncingPublic.value = true
+        viewModelScope.launch {
+            try {
+                val result = SubscriptionManager.fetch(
+                    SubscriptionManager.PUBLIC_SUB_NAME,
+                    SubscriptionManager.PUBLIC_SUB_URL
+                )
+                if (result.error == null && result.profiles.isNotEmpty()) {
+                    val kept = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
+                        .filterNot { SubscriptionManager.isPublicGroup(it.groupName) }
+                    store.saveProfiles(SettingsStore.KEY_SUB_PROFILES, kept + result.profiles)
+                    refreshProfiles()
+                    if (!silent) postMessage(
+                        appContext.getString(
+                            R.string.sync_sub_done,
+                            result.profiles.size,
+                            appContext.getString(R.string.public_sub)
+                        )
+                    )
+                } else if (!silent) {
+                    postMessage(
+                        result.error ?: appContext.getString(R.string.public_sub_failed)
+                    )
+                }
+            } catch (e: Exception) {
+                if (!silent) {
+                    postMessage(e.message ?: appContext.getString(R.string.public_sub_failed))
+                }
+            } finally {
+                _syncingPublic.value = false
             }
         }
     }
@@ -472,24 +559,12 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         pingJob = viewModelScope.launch {
             _pingAllRunning.value = true
             try {
-                val targets = _profiles.value
-                val results = mutableMapOf<String, Int>()
-                // Small parallel batches, like v2rayNG's real-ping with concurrency.
-                targets.chunked(4).forEach { batch ->
-                    ensureActive()
-                    batch.forEach { p ->
-                        _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
-                    }
-                    batch.map { p ->
-                        async(Dispatchers.IO) { p.id to measureDelayMs(p) }
-                    }.awaitAll().forEach { (id, ms) -> results[id] = ms }
-                    _pings.value = _pings.value + results
-                }
-                _pings.value = _pings.value + results
+                testInWaves(_profiles.value)
             } catch (e: CancellationException) {
                 throw e
             } finally {
                 _pingAllRunning.value = false
+                _pingProgress.value = 0 to 0
                 pingJob = null
             }
         }
@@ -499,6 +574,40 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         AralCoreManager.measureDelay(
             profile, _settings.value, _settings.value.testUrl
         ).toInt()
+
+    /**
+     * Real-delay test of [targets] in small waves.
+     *
+     * Each test starts its own short-lived Xray instance, so running a whole
+     * list at once starves the phone: later tests then time out and look dead
+     * even though the nodes are fine. Waves of [PING_CONCURRENCY] with a short
+     * pause between them keep the result identical from the first config to the
+     * last, stream results as they arrive and report progress.
+     */
+    private suspend fun testInWaves(targets: List<ProxyProfile>): List<Pair<ProxyProfile, Int>> {
+        if (targets.isEmpty()) return emptyList()
+        val results = ArrayList<Pair<ProxyProfile, Int>>(targets.size)
+        var tested = 0
+        _pingProgress.value = 0 to targets.size
+        targets.chunked(PING_CONCURRENCY).forEach { batch ->
+            currentCoroutineContext().ensureActive()
+            batch.forEach { p ->
+                _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
+            }
+            val wave = coroutineScope {
+                batch.map { p ->
+                    async(Dispatchers.IO) { p to measureDelayMs(p) }
+                }.awaitAll()
+            }
+            results += wave
+            _pings.value = _pings.value + wave.associate { it.first.id to it.second }
+            tested += batch.size
+            _pingProgress.value = tested to targets.size
+            // Let the native core tear down its sockets before the next wave.
+            delay(PING_WAVE_PAUSE_MS)
+        }
+        return results
+    }
 
     /**
      * Stops every running ping/fastest-server test and drops the pending dots.
@@ -518,6 +627,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         _sitePingRunning.value = false
         _pings.value = _pings.value.filterValues { it != AralCoreManager.PING_TESTING }
         _sitePings.value = _sitePings.value.filterValues { it != AralCoreManager.PING_TESTING }
+        _pingProgress.value = 0 to 0
         postMessage(appContext.getString(R.string.ping_cancelled))
     }
 
@@ -529,22 +639,12 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         pingJob = viewModelScope.launch {
             _pingingSubName.value = name
             try {
-                val results = mutableMapOf<String, Int>()
-                targets.chunked(4).forEach { batch ->
-                    ensureActive()
-                    batch.forEach { p ->
-                        _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
-                    }
-                    batch.map { p ->
-                        async(Dispatchers.IO) { p.id to measureDelayMs(p) }
-                    }.awaitAll().forEach { (id, ms) -> results[id] = ms }
-                    _pings.value = _pings.value + results
-                }
-                _pings.value = _pings.value + results
+                testInWaves(targets)
             } catch (e: CancellationException) {
                 throw e
             } finally {
                 _pingingSubName.value = null
+                _pingProgress.value = 0 to 0
                 pingJob = null
             }
         }
@@ -571,17 +671,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 var best: ProxyProfile? = null
                 var bestMs = Int.MAX_VALUE
-                targets.chunked(4).forEach { batch ->
-                    ensureActive()
-                    val results = batch.map { p ->
-                        async(Dispatchers.IO) { p to measureDelayMs(p) }
-                    }.awaitAll()
-                    _pings.value = _pings.value + results.associate { it.first.id to it.second }
-                    results.forEach { (profile, ms) ->
-                        if (ms >= 0 && ms < bestMs) {
-                            bestMs = ms
-                            best = profile
-                        }
+                testInWaves(targets).forEach { (profile, ms) ->
+                    if (ms >= 0 && ms < bestMs) {
+                        bestMs = ms
+                        best = profile
                     }
                 }
                 val winner = best
@@ -597,6 +690,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } finally {
                 _fastestRunning.value = false
+                _pingProgress.value = 0 to 0
                 fastestJob = null
             }
         }

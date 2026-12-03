@@ -67,14 +67,22 @@ object AralConfigManager {
         return root.toString()
     }
 
-    /** Minimal config for real-delay tests (no tun/dns/stats — like v2rayNG speedtest). */
-    fun buildSpeedtestConfig(profile: ProxyProfile, settings: AppSettings): String {
+    /**
+     * Minimal config for real-delay tests (no tun/dns/stats — like v2rayNG
+     * speedtest), bound to a port the caller already owns. Delay tests reserve
+     * their port through [LocalPortPool] and keep it for the whole test, so a
+     * parallel test can never be handed the same number.
+     */
+    fun buildSpeedtestConfig(
+        profile: ProxyProfile,
+        settings: AppSettings,
+        socksPort: Int
+    ): String {
         val root = baseTemplate()
         // Every delay test starts its own temporary Xray instance. They MUST NOT
         // share the app's SOCKS port: with a fixed port the second parallel test
         // fails to bind ("address already in use") and the whole batch errors out.
-        // This was the bug behind "pinging a subscription fails, single pings work".
-        configureInbounds(root, withTun = false, socksPort = freePort(settings.socksPort))
+        configureInbounds(root, withTun = false, socksPort = socksPort)
         val outbounds = buildOutbounds(profile)
         for (i in 0 until outbounds.length()) outbounds.getJSONObject(i).remove("mux")
         root.put("outbounds", outbounds)

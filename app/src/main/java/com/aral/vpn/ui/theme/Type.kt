@@ -9,82 +9,84 @@ import androidx.compose.ui.unit.sp
 import com.aral.vpn.R
 
 /**
- * Bodoni Moda — the brand typeface for Latin text (headings, titles, server
- * names). It is a high-contrast Didone serif, so it is used where it reads as
- * a statement: brand header, screen titles, card titles and big numbers.
+ * DM Serif Display — the brand typeface for Latin text (brand header, screen
+ * titles, card titles, big numbers). It is a warm, high-contrast transitional
+ * serif: friendlier and more legible at UI sizes than the previous Didone face,
+ * which looked cramped on titles.
  *
- * Bodoni Moda has no Arabic/Persian glyphs. Android's text layout falls back
- * per glyph to the system Persian font, so Persian strings keep rendering in
- * the system typeface while the English UI uses Bodoni — no language check
- * needed and no missing-glyph boxes.
+ * The family ships a single Regular weight, so the scale below never asks for
+ * Bold — asking for a weight the family does not contain would make Android
+ * synthesise a smeared fake-bold.
+ *
+ * DM Serif Display has no Arabic/Persian glyphs. Android's text layout falls
+ * back per glyph to the system Persian font, so Persian strings keep rendering
+ * in the system typeface while the English UI uses the serif — no language
+ * check needed and no missing-glyph boxes.
  */
-val BodoniModa = FontFamily(
-    Font(R.font.bodoni_moda_regular, FontWeight.Normal),
-    Font(R.font.bodoni_moda_medium, FontWeight.Medium),
-    Font(R.font.bodoni_moda_medium, FontWeight.SemiBold),
-    Font(R.font.bodoni_moda_bold, FontWeight.Bold)
+val AralSerif = FontFamily(
+    Font(R.font.dm_serif_display, FontWeight.Normal)
 )
 
 /**
- * Builds the type scale. `display` is Bodoni Moda for the English UI and the
+ * Builds the type scale. `display` is the serif for the English UI and the
  * system family for Persian, where a Latin-only serif would leave empty boxes
  * on headings. Body/label text always stays on the system family.
  */
 fun aralTypography(display: FontFamily = FontFamily.Default): Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.Bold,
-        fontSize = 54.sp,
-        lineHeight = 60.sp,
-        letterSpacing = (-0.5).sp
+        fontWeight = FontWeight.Normal,
+        fontSize = 48.sp,
+        lineHeight = 54.sp,
+        letterSpacing = (-0.4).sp
     ),
     displayMedium = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.Bold,
-        fontSize = 42.sp,
-        lineHeight = 48.sp
+        fontWeight = FontWeight.Normal,
+        fontSize = 38.sp,
+        lineHeight = 44.sp
     ),
     displaySmall = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp
+        fontWeight = FontWeight.Normal,
+        fontSize = 31.sp,
+        lineHeight = 37.sp
     ),
     headlineLarge = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp
+        fontWeight = FontWeight.Normal,
+        fontSize = 27.sp,
+        lineHeight = 33.sp
     ),
     headlineMedium = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = display,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 23.sp,
-        lineHeight = 29.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = display,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Normal,
         fontSize = 24.sp,
         lineHeight = 30.sp
     ),
+    headlineSmall = TextStyle(
+        fontFamily = display,
+        fontWeight = FontWeight.Normal,
+        fontSize = 21.sp,
+        lineHeight = 27.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = display,
+        fontWeight = FontWeight.Normal,
+        fontSize = 23.sp,
+        lineHeight = 29.sp
+    ),
     titleMedium = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 17.sp,
-        lineHeight = 23.sp
+        lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontFamily = display,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 21.sp
+        lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.Default,
@@ -124,8 +126,8 @@ fun aralTypography(display: FontFamily = FontFamily.Default): Typography = Typog
     )
 )
 
-/** English (Bodoni Moda) scale. */
-val AralTypography: Typography = aralTypography(BodoniModa)
+/** English (DM Serif Display) scale. */
+val AralTypography: Typography = aralTypography(AralSerif)
 
 /** Persian scale: system family, which renders Persian correctly. */
 val AralTypographyFa: Typography = aralTypography()

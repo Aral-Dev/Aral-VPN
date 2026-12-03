@@ -142,7 +142,7 @@ object AralCoreManager {
             if (tunFd != 0) {
                 AralConfigManager.buildVpnConfig(profile, settings)
             } else {
-                AralConfigManager.buildSpeedtestConfig(profile, settings)
+                AralConfigManager.buildSpeedtestConfig(profile, settings, settings.socksPort)
             }
         } catch (t: Throwable) {
             lastError = "config: ${t.message}"
@@ -219,20 +219,29 @@ object AralCoreManager {
      */
     fun measureDelay(profile: ProxyProfile, settings: AppSettings, testUrl: String): Long {
         val url = testUrl.ifBlank { "https://www.gstatic.com/generate_204" }
-        // One retry: a handshake that fails because the network stack was still
-        // tearing down the previous test instance recovers on the second try.
-        repeat(2) { attempt ->
-            val ms = try {
-                val config = AralConfigManager.buildSpeedtestConfig(profile, settings)
-                Libv2ray.measureOutboundDelay(config, url)
-            } catch (t: Throwable) {
-                appendLog("delay test error (${profile.name}): ${t.message}")
-                -1L
+        // The SOCKS port is reserved for the whole test: two parallel tests must
+        // never be handed the same loopback port, or the later one dies with
+        // "address already in use" — that was why long lists failed near the end.
+        val port = LocalPortPool.acquire()
+        try {
+            // Three attempts with growing backoff: a node that is fine but had a
+            // cold handshake or a torn-down previous instance still gets a fair
+            // second chance instead of being reported as dead.
+            repeat(3) { attempt ->
+                val ms = try {
+                    val config = AralConfigManager.buildSpeedtestConfig(profile, settings, port)
+                    Libv2ray.measureOutboundDelay(config, url)
+                } catch (t: Throwable) {
+                    appendLog("delay test error (${profile.name}): ${t.message}")
+                    -1L
+                }
+                if (ms > 0) return ms
+                if (attempt < 2) runCatching { Thread.sleep(150L + attempt * 350L) }
             }
-            if (ms > 0) return ms
-            if (attempt == 0) runCatching { Thread.sleep(150) }
+            return -1L
+        } finally {
+            LocalPortPool.release(port)
         }
-        return -1L
     }
 
     // ------------------------------------------------------------------- log

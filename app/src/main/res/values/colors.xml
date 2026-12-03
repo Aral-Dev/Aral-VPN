@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="aral_window_bg">#0A0A0B</color>
+    <!-- Paper cream of the ARAL sketch logo; the adaptive icon background. -->
+    <color name="ic_launcher_background">#F7ECD6</color>
 </resources>

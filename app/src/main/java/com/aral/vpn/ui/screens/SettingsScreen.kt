@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,11 +62,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
+import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +84,8 @@ private const val TELEGRAM_URL = "https://t.me/AralDev"
 fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
+    val sitePings by viewModel.sitePings.collectAsState()
+    val sitePingRunning by viewModel.sitePingRunning.collectAsState()
     var showLogDialog by remember { mutableStateOf(false) }
     var showSplitDialog by remember { mutableStateOf(false) }
 
@@ -214,6 +220,14 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
             }
         }
 
+        // --------------------------------------------------- site ping card
+        SitePingCard(
+            sitePings = sitePings,
+            running = sitePingRunning,
+            onStart = { viewModel.pingSites() },
+            onCancel = { viewModel.cancelPing() }
+        )
+
         // ---------------------------------------------------------- about card
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -342,6 +356,93 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                     Text(stringResource(R.string.cancel))
                 }
             }
+        )
+    }
+}
+
+/**
+ * Multi-site real-ping (Google, Cloudflare, YouTube, Gemini, Apple, Samsung)
+ * through the selected node. Moved here from the home screen, which now shows
+ * a live connection graph instead.
+ */
+@Composable
+private fun SitePingCard(
+    sitePings: Map<String, Int>,
+    running: Boolean,
+    onStart: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.site_ping_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = if (running) onCancel else onStart,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (running) stringResource(R.string.stop_ping)
+                        else stringResource(R.string.site_ping_start),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            AralCoreManager.PING_SITES.chunked(2).forEach { rowSites ->
+                Row(Modifier.fillMaxWidth()) {
+                    rowSites.forEach { (name, _) ->
+                        SitePingCell(
+                            name = name,
+                            ms = sitePings[name],
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowSites.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SitePingCell(name: String, ms: Int?, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PingDot(ms)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = formatPing(ms),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                textDirection = TextDirection.Ltr
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
     }
 }

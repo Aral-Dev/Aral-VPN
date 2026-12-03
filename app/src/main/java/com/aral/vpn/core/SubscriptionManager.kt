@@ -35,6 +35,19 @@ data class SubSyncResult(
  */
 object SubscriptionManager {
 
+    /**
+     * Built-in "public subscription": a plain-text list of share links kept in
+     * the ARAL GitHub repo. It is refreshed like a normal subscription but is
+     * not stored in the user's list, so it can never be edited or deleted by
+     * accident. The name is the stored group key and stays stable across
+     * language changes; the UI localises what it shows.
+     */
+    const val PUBLIC_SUB_NAME = "ساب عمومی"
+    const val PUBLIC_SUB_URL =
+        "https://raw.githubusercontent.com/Aral-Dev/Aral-config-free/main/Free%20Config"
+
+    fun isPublicGroup(groupName: String): Boolean = groupName == PUBLIC_SUB_NAME
+
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
