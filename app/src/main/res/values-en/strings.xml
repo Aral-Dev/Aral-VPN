@@ -132,4 +132,24 @@
 
     <!-- Service notification -->
     <string name="notif_channel">VPN connection status</string>
+
+    <!-- v2.3.0 features -->
+    <string name="fastest_server">Pick the fastest server</string>
+    <string name="fastest_running">Finding the best server…</string>
+    <string name="fastest_selected">Fastest server: %1$s (%2$d ms)</string>
+    <string name="fastest_failed">No server responded</string>
+    <string name="split_tunnel">Per-app proxy</string>
+    <string name="split_mode_off">All apps</string>
+    <string name="split_mode_only">Only selected apps</string>
+    <string name="split_mode_except">All except selected apps</string>
+    <string name="split_apps_count">%1$d apps</string>
+    <string name="no_apps">No apps found</string>
+    <string name="auto_sync_subs">Refresh subscriptions daily</string>
+    <string name="share">Share</string>
+    <string name="share_qr">Config QR code</string>
+    <string name="copy_link">Copy link</string>
+    <string name="share_unavailable">A share link cannot be built for this config</string>
+    <string name="sub_usage">%1$s of %2$s</string>
+    <string name="sub_expire_days">%1$d days left</string>
+    <string name="sub_expired">Expired</string>
 </resources>

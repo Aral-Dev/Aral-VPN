@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,10 +32,13 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,12 +61,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val RELEASE_URL = "https://github.com/Aral-Dev/Aral-VPN/releases/latest"
 private const val GITHUB_URL = "https://github.com/Aral-Dev"
@@ -71,6 +81,7 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     var showLogDialog by remember { mutableStateOf(false) }
+    var showSplitDialog by remember { mutableStateOf(false) }
 
     var socksPort by remember(settings.socksPort) {
         mutableStateOf(settings.socksPort.toString())
@@ -162,6 +173,39 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                     checked = settings.bypassLan,
                     onChange = { viewModel.setBypassLan(it) }
                 )
+                ToggleRow(
+                    label = stringResource(R.string.auto_sync_subs),
+                    checked = settings.autoSyncSubs,
+                    onChange = { viewModel.setAutoSyncSubs(it) }
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showSplitDialog = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.split_tunnel),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = splitSummary(
+                                settings.splitMode,
+                                settings.splitApps.size
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 TextButton(onClick = { showLogDialog = true }) {
                     Icon(Icons.Filled.Terminal, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -268,6 +312,18 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(16.dp))
     }
 
+    if (showSplitDialog) {
+        SplitTunnelDialog(
+            mode = settings.splitMode,
+            selected = settings.splitApps,
+            onDismiss = { showSplitDialog = false },
+            onSave = { mode, apps ->
+                viewModel.setSplitTunnel(mode, apps)
+                showSplitDialog = false
+            }
+        )
+    }
+
     if (showLogDialog) {
         AlertDialog(
             onDismissRequest = { showLogDialog = false },
@@ -346,6 +402,120 @@ private fun ContactDivider() {
             .background(MaterialTheme.colorScheme.outline)
     )
 }
+
+@Composable
+private fun splitSummary(mode: Int, count: Int): String {
+    val modeText = stringResource(
+        when (mode) {
+            1 -> R.string.split_mode_only
+            2 -> R.string.split_mode_except
+            else -> R.string.split_mode_off
+        }
+    )
+    return if (mode == 0) modeText
+    else "$modeText • " + stringResource(R.string.split_apps_count, count)
+}
+
+/** Per-app split tunnelling picker (only some apps / all except some apps). */
+@Composable
+private fun SplitTunnelDialog(
+    mode: Int,
+    selected: Set<String>,
+    onDismiss: () -> Unit,
+    onSave: (Int, Set<String>) -> Unit
+) {
+    val context = LocalContext.current
+    var newMode by remember { mutableStateOf(mode) }
+    var apps by remember { mutableStateOf(selected) }
+    var installed by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        installed = withContext(Dispatchers.IO) { loadInstalledApps(context) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.split_tunnel)) },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        0 to R.string.split_mode_off,
+                        1 to R.string.split_mode_only,
+                        2 to R.string.split_mode_except
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = newMode == value,
+                            onClick = { newMode = value },
+                            label = {
+                                Text(
+                                    stringResource(label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (newMode != 0) {
+                    if (installed.isEmpty()) {
+                        Text(
+                            stringResource(R.string.no_apps),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                            items(installed, key = { it.first }) { (pkg, label) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            apps = if (pkg in apps) apps - pkg else apps + pkg
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = pkg in apps,
+                                        onCheckedChange = { checked ->
+                                            apps = if (checked) apps + pkg else apps - pkg
+                                        }
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(newMode, apps) }) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+private fun loadInstalledApps(context: Context): List<Pair<String, String>> = runCatching {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    @Suppress("DEPRECATION")
+    pm.queryIntentActivities(intent, 0)
+        .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+        .distinctBy { it.first }
+        .sortedBy { it.second.lowercase() }
+}.getOrDefault(emptyList())
 
 private fun openUrl(context: Context, url: String) {
     runCatching {

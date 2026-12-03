@@ -52,6 +52,8 @@ class AralVpnService : VpnService() {
     private var startedAt = 0L
     private var totalUp = 0L
     private var totalDown = 0L
+    private var profileName = ""
+    private var notificationShown = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -114,8 +116,11 @@ class AralVpnService : VpnService() {
         startedAt = System.currentTimeMillis()
         totalUp = 0
         totalDown = 0
+        profileName = profile.name
 
         startForeground(NOTIFICATION_ID, buildNotification(0, 0, 0))
+        notificationShown = true
+        setTileConnected(true)
         broadcastState(ConnState.CONNECTED)
 
         ticker = scope.launch {
@@ -132,7 +137,15 @@ class AralVpnService : VpnService() {
         totalUp += up
         totalDown += down
         val seconds = (System.currentTimeMillis() - startedAt) / 1000
-        startForeground(NOTIFICATION_ID, buildNotification(seconds, up, down))
+        // Updating an existing notification never needs another
+        // startForeground(), so the FGS binding is not re-created every second.
+        if (notificationShown) {
+            getSystemService(android.app.NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(seconds, up, down))
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification(seconds, up, down))
+            notificationShown = true
+        }
         broadcastState(ConnState.CONNECTED, seconds, up, down)
     }
 
@@ -157,6 +170,24 @@ class AralVpnService : VpnService() {
         // Own UID must reach the proxy server through the real network —
         // the same single anti-loop mechanism v2rayNG relies on.
         builder.addDisallowedApplication(packageName)
+        // Per-app split tunnelling (v2rayNG / Hiddify style).
+        if (settings.splitMode == 1) {
+            var allowed = 0
+            settings.splitApps.forEach { pkg ->
+                if (pkg != packageName && runCatching {
+                        builder.addAllowedApplication(pkg)
+                    }.isSuccess
+                ) allowed++
+            }
+            AralCoreManager.appendLog("split tunnel: $allowed app(s) only")
+        } else if (settings.splitMode == 2) {
+            settings.splitApps.forEach { pkg ->
+                if (pkg != packageName) runCatching {
+                    builder.addDisallowedApplication(pkg)
+                }
+            }
+            AralCoreManager.appendLog("split tunnel: ${settings.splitApps.size} excluded")
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             builder.setMetered(false)
         }
@@ -174,6 +205,8 @@ class AralVpnService : VpnService() {
         AralCoreManager.stopCoreLoop()
         try { tun?.close() } catch (_: Exception) { }
         tun = null
+        notificationShown = false
+        setTileConnected(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         broadcastState(ConnState.DISCONNECTED)
         stopSelf()
@@ -183,6 +216,8 @@ class AralVpnService : VpnService() {
         AralCoreManager.appendLog("connect failed: $message")
         // startForegroundService() requires startForeground() before teardown.
         runCatching { startForeground(NOTIFICATION_ID, buildNotification(0, 0, 0)) }
+        notificationShown = false
+        setTileConnected(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         broadcastError(message)
         broadcastState(ConnState.DISCONNECTED)
@@ -202,9 +237,10 @@ class AralVpnService : VpnService() {
             Intent(this, AralVpnService::class.java).setAction(ACTION_DISCONNECT),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val title = if (profileName.isBlank()) "ARAL VPN" else "ARAL VPN • $profileName"
         return NotificationCompat.Builder(this, AralApp.CHANNEL_VPN)
             .setSmallIcon(R.drawable.ic_stat_notification)
-            .setContentTitle("ARAL VPN")
+            .setContentTitle(title)
             .setContentText(
                 "${formatDuration(seconds)}  •  ↓ ${formatBytes(down)}  ↑ ${formatBytes(up)}"
             )
@@ -231,6 +267,15 @@ class AralVpnService : VpnService() {
             .putExtra(EXTRA_UP, up)
             .putExtra(EXTRA_DOWN, down)
         sendBroadcast(intent)
+    }
+
+    /** Keeps the Quick Settings tile in sync with the real service state. */
+    private fun setTileConnected(connected: Boolean) {
+        runCatching {
+            getSharedPreferences(BOOT_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(PREF_TILE_CONNECTED, connected).apply()
+            AralTileService.refreshState(this)
+        }
     }
 
     private fun broadcastError(message: String) {
@@ -264,6 +309,10 @@ class AralVpnService : VpnService() {
         const val EXTRA_ERROR = "error"
 
         private const val NOTIFICATION_ID = 1001
+
+        /** SharedPreferences mirror readable synchronously (boot receiver / tile). */
+        const val BOOT_PREFS = "aral_boot"
+        const val PREF_TILE_CONNECTED = "tile_connected"
 
         fun start(context: android.content.Context, action: String) {
             val intent = Intent(context, AralVpnService::class.java).setAction(action)

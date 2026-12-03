@@ -96,6 +96,7 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
     var showManualForm by remember { mutableStateOf(false) }
+    var shareProfile by remember { mutableStateOf<ProxyProfile?>(null) }
     // Every visit starts fully collapsed; the user opens the group they want.
     var expandedGroups by remember { mutableStateOf(emptySet<String>()) }
 
@@ -250,7 +251,8 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                             onPingGroup = { viewModel.pingSubscription(group.name) },
                             onSelect = { viewModel.selectProfile(it) },
                             onPing = { viewModel.pingProfile(it) },
-                            onDelete = { viewModel.deleteProfile(it) }
+                            onDelete = { viewModel.deleteProfile(it) },
+                            onShare = { shareProfile = it }
                         )
                     }
                 }
@@ -336,6 +338,10 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
             }
         )
     }
+
+    shareProfile?.let { profile ->
+        ShareProfileDialog(profile = profile, onDismiss = { shareProfile = null })
+    }
 }
 
 @Composable
@@ -385,7 +391,8 @@ private fun GroupSection(
     onPingGroup: () -> Unit,
     onSelect: (String) -> Unit,
     onPing: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onShare: (ProxyProfile) -> Unit
 ) {
     Column(Modifier.fillMaxWidth()) {
         Card(
@@ -495,7 +502,8 @@ private fun GroupSection(
                             selected = selectedId == profile.id,
                             onSelect = { onSelect(profile.id) },
                             onPing = { onPing(profile.id) },
-                            onDelete = { onDelete(profile.id) }
+                            onDelete = { onDelete(profile.id) },
+                            onShare = { onShare(profile) }
                         )
                     }
                 }

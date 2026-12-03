@@ -60,8 +60,8 @@ object ConfigParser {
                 "hysteria2", "hy2" -> parseHysteria2(trimmed, source)
                 "tuic" -> parseTuic(trimmed, "tuic", source)
                 "juicity" -> parseTuic(trimmed, "juicity", source)
-                "socks" -> parseSocksHttp(trimmed, "socks", source)
-                "http" -> parseSocksHttp(trimmed, "http", source)
+                "socks", "socks5", "socks4" -> parseSocksHttp(trimmed, "socks", source)
+                "http", "https" -> parseSocksHttp(trimmed, "http", source)
                 else -> null
             }
         } catch (_: Throwable) {
@@ -141,7 +141,9 @@ object ConfigParser {
             port = parsed.port,
             uuid = if (protocol == "vless") parsed.userInfo else "",
             password = if (protocol == "trojan") parsed.userInfo else "",
-            security = p["encryption"] ?: if (protocol == "vless") "auto" else "",
+            // VLESS encryption is always "none" in Xray; a missing field used to
+            // fall back to "auto", which the core rejects on connect.
+            security = p["encryption"] ?: if (protocol == "vless") "none" else "",
             network = network,
             headerType = p["headertype"] ?: "",
             host = p["host"] ?: "",
@@ -283,6 +285,139 @@ object ConfigParser {
             source = source,
             rawLink = link
         )
+    }
+
+    // ------------------------------------------------------------ share links
+
+    /**
+     * Rebuilds a v2rayNG-compatible share link from a stored profile, so QR
+     * export and "download subscription file" also work for configs imported
+     * from a panel (where the raw link was never stored).
+     */
+    fun toShareLink(p: ProxyProfile): String? {
+        val host = p.address
+        if (host.isBlank() || p.port !in 1..65535) return null
+        return try {
+            val name = enc(p.name.ifEmpty { p.address })
+            when (p.protocol.lowercase()) {
+                "vmess" -> buildVmessLink(p)
+                "vless", "trojan" -> buildStandardLink(p, name)
+                "ss" -> buildSsLink(p, name)
+                "hysteria2", "hy2" -> buildHysteriaLink(p, name)
+                "tuic", "juicity" -> buildTuicLink(p, name)
+                "socks", "http" -> buildSocksLink(p, name)
+                else -> p.rawLink
+            }
+        } catch (_: Throwable) {
+            p.rawLink
+        }
+    }
+
+    private fun enc(s: String): String =
+        try { java.net.URLEncoder.encode(s, "UTF-8") } catch (_: Exception) { s }
+
+    private fun queryOf(params: List<Pair<String, String?>>): String =
+        params.mapNotNull { (k, v) -> v?.takeIf { it.isNotEmpty() }?.let { "$k=${enc(it)}" } }
+            .joinToString("&")
+
+    private fun buildStandardLink(p: ProxyProfile, name: String): String {
+        val scheme = p.protocol.lowercase()
+        val user = if (scheme == "vless") p.uuid else p.password
+        val params = mutableListOf<Pair<String, String?>>()
+        params += "type" to p.network.ifEmpty { "tcp" }
+        params += "security" to when (p.tls.lowercase()) {
+            "tls" -> "tls"
+            "reality" -> "reality"
+            else -> "none"
+        }
+        if (p.headerType.isNotEmpty()) params += "headerType" to p.headerType
+        if (p.host.isNotEmpty()) params += "host" to p.host
+        if (p.path.isNotEmpty()) params += "path" to p.path
+        if (p.serviceName.isNotEmpty()) params += "serviceName" to p.serviceName
+        if (p.sni.isNotEmpty()) params += "sni" to p.sni
+        if (p.alpn.isNotEmpty()) params += "alpn" to p.alpn
+        if (p.fingerprint.isNotEmpty()) params += "fp" to p.fingerprint
+        if (p.flow.isNotEmpty()) params += "flow" to p.flow
+        if (p.allowInsecure) params += "allowInsecure" to "1"
+        if (scheme == "vless" && p.security.isNotEmpty()) params += "encryption" to p.security
+        if (p.tls.equals("reality", ignoreCase = true)) {
+            if (p.pbk.isNotEmpty()) params += "pbk" to p.pbk
+            if (p.sid.isNotEmpty()) params += "sid" to p.sid
+            if (p.spiderX.isNotEmpty()) params += "spx" to p.spiderX
+        }
+        return "$scheme://${enc(user)}@${p.address}:${p.port}?${queryOf(params)}#$name"
+    }
+
+    private fun buildVmessLink(p: ProxyProfile): String {
+        val json = JSONObject()
+            .put("v", "2")
+            .put("ps", p.name)
+            .put("add", p.address)
+            .put("port", p.port.toString())
+            .put("id", p.uuid)
+            .put("aid", p.alterId.toString())
+            .put("scy", p.security.ifEmpty { "auto" })
+            .put("net", p.network.ifEmpty { "tcp" })
+            .put("type", p.headerType.ifEmpty { "none" })
+            .put("host", p.host)
+            .put("path", p.path)
+            .put("tls", if (p.tls.equals("tls", true)) "tls" else "")
+            .put("sni", p.sni)
+            .put("alpn", p.alpn)
+            .put("fp", p.fingerprint)
+        val encoded = Base64.encodeToString(
+            json.toString().toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP
+        )
+        return "vmess://$encoded"
+    }
+
+    private fun buildSsLink(p: ProxyProfile, name: String): String {
+        val userInfo = Base64.encodeToString(
+            "${p.security}:${p.password}".toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP or Base64.URL_SAFE
+        )
+        return "ss://$userInfo@${p.address}:${p.port}#$name"
+    }
+
+    private fun buildHysteriaLink(p: ProxyProfile, name: String): String {
+        val params = mutableListOf<Pair<String, String?>>()
+        if (p.sni.isNotEmpty()) params += "sni" to p.sni
+        if (p.allowInsecure) params += "insecure" to "1"
+        if (p.headerType.isNotEmpty()) params += "obfs" to p.headerType
+        if (p.path.isNotEmpty() && p.headerType.isNotEmpty()) params += "obfs-password" to p.path
+        val q = queryOf(params)
+        val suffix = if (q.isEmpty()) "" else "?$q"
+        return "hysteria2://${enc(p.password)}@${p.address}:${p.port}$suffix#$name"
+    }
+
+    private fun buildTuicLink(p: ProxyProfile, name: String): String {
+        val params = mutableListOf<Pair<String, String?>>()
+        if (p.sni.isNotEmpty()) params += "sni" to p.sni
+        if (p.alpn.isNotEmpty()) params += "alpn" to p.alpn
+        if (p.allowInsecure) params += "allow_insecure" to "1"
+        val q = queryOf(params)
+        val suffix = if (q.isEmpty()) "" else "?$q"
+        val scheme = p.protocol.lowercase()
+        return if (scheme == "tuic") {
+            "tuic://${enc(p.uuid)}:${enc(p.password)}@${p.address}:${p.port}$suffix#$name"
+        } else {
+            "juicity://${enc(p.password)}@${p.address}:${p.port}$suffix&uuid=${enc(p.uuid)}#$name"
+        }
+    }
+
+    private fun buildSocksLink(p: ProxyProfile, name: String): String {
+        val scheme = p.protocol.lowercase()
+        val user = p.uuid
+        return if (user.isNotEmpty()) {
+            val creds = Base64.encodeToString(
+                "$user:${p.password}".toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            "$scheme://$creds@${p.address}:${p.port}#$name"
+        } else {
+            "$scheme://${p.address}:${p.port}#$name"
+        }
     }
 
     // ---------------------------------------------------------------- utils

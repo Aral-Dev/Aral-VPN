@@ -41,6 +41,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,8 +60,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.R
+import com.aral.vpn.core.ConfigParser
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.UserSubscription
+import com.aral.vpn.core.formatSize
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
 import java.text.SimpleDateFormat
@@ -203,6 +206,7 @@ fun SubscriptionsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier)
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        SubscriptionUsage(sub)
                     }
 
                     Box {
@@ -365,6 +369,47 @@ fun SubscriptionsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier)
     }
 }
 
+/** Traffic bar + remaining days published by the panel, when available. */
+@Composable
+private fun SubscriptionUsage(sub: UserSubscription) {
+    val daysLeft = if (sub.expire > 0) {
+        ((sub.expire * 1000L - System.currentTimeMillis()) / 86_400_000L).toInt()
+    } else {
+        0
+    }
+    val expiryText = when {
+        sub.expire <= 0L -> ""
+        daysLeft < 0 -> " • " + stringResource(R.string.sub_expired)
+        else -> " • " + stringResource(R.string.sub_expire_days, daysLeft)
+    }
+    if (sub.total <= 0L && expiryText.isEmpty()) return
+    if (sub.total > 0L) {
+        val fraction = (sub.used.toDouble() / sub.total.toDouble()).coerceIn(0.0, 1.0).toFloat()
+        LinearProgressIndicator(
+            progress = fraction,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, end = 8.dp),
+            color = if (fraction > 0.9f) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = stringResource(R.string.sub_usage, formatSize(sub.used), formatSize(sub.total)) +
+                expiryText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 3.dp)
+        )
+    } else {
+        Text(
+            text = expiryText.removePrefix(" • "),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 3.dp)
+        )
+    }
+}
+
 private fun shareSubscription(context: Context, sub: UserSubscription) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -383,7 +428,7 @@ private fun writeSubConfigs(
 ) {
     val lines = profiles
         .filter { it.source == "sub" && it.groupName == name }
-        .mapNotNull { it.rawLink }
+        .mapNotNull { ConfigParser.toShareLink(it) }
     runCatching {
         context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
             writer.write(lines.joinToString("\n"))

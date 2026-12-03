@@ -1,0 +1,5 @@
+libs/
+local.properties
+.gradle/
+build/
+app/build/

@@ -14,6 +14,7 @@ import com.aral.vpn.core.AppSettings
 import com.aral.vpn.core.ProfileRepository
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.SettingsStore
+import com.aral.vpn.core.SubSyncResult
 import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.UserSubscription
@@ -93,6 +94,9 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _fastestRunning = MutableStateFlow(false)
+    val fastestRunning: StateFlow<Boolean> = _fastestRunning.asStateFlow()
+
     // -------------------------------------------------------- service events
 
     private val stateReceiver = object : BroadcastReceiver() {
@@ -142,6 +146,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                         .any { it.source == "sub" && it.groupName.isBlank() }
                     if (hasLegacy && settings.customSubs.isNotEmpty()) {
                         syncSubscriptions()
+                    } else {
+                        maybeAutoSync(settings)
                     }
                 }
             }
@@ -226,7 +232,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                         existing.removeAll { it.groupName == sub.name }
                         existing += result.profiles
                         fetched += result.profiles.size
-                        updated += sub.copy(lastSync = System.currentTimeMillis())
+                        updated += withUsage(sub, result)
                     } else {
                         errors++
                         updated += sub
@@ -268,7 +274,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     store.saveProfiles(SettingsStore.KEY_SUB_PROFILES, kept + result.profiles)
                     store.saveSubs(
                         _settings.value.customSubs.map {
-                            if (it.name == name) it.copy(lastSync = System.currentTimeMillis()) else it
+                            if (it.name == name) withUsage(it, result) else it
                         }
                     )
                     refreshProfiles()
@@ -345,6 +351,30 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshProfiles()
             postMessage(appContext.getString(R.string.saved))
+        }
+    }
+
+    /** Copies the subscription's traffic/expiry header into the stored entry. */
+    private fun withUsage(sub: UserSubscription, result: SubSyncResult): UserSubscription {
+        val info = result.usage
+        return sub.copy(
+            lastSync = System.currentTimeMillis(),
+            upload = info?.upload ?: sub.upload,
+            download = info?.download ?: sub.download,
+            total = info?.total ?: sub.total,
+            expire = info?.expire ?: sub.expire
+        )
+    }
+
+    /** Once-a-day background refresh of subscriptions on app start. */
+    private fun maybeAutoSync(settings: AppSettings) {
+        if (!settings.autoSyncSubs || settings.customSubs.isEmpty()) return
+        val dayMillis = 24L * 60L * 60L * 1000L
+        val oldest = settings.customSubs.minOf { it.lastSync }
+        if (oldest > 0 && System.currentTimeMillis() - oldest < dayMillis) return
+        viewModelScope.launch {
+            delay(1500)
+            syncSubscriptions()
         }
     }
 
@@ -493,6 +523,54 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
      * YouTube, Apple, Samsung … through the selected node using the core's own
      * HTTP timing (measureOutboundDelay), one site at a time with live updates.
      */
+    /**
+     * Pings every config in small parallel batches and selects the fastest one.
+     * This is the one-tap "best server" flow other clients ship.
+     */
+    fun autoSelectFastest() {
+        if (_fastestRunning.value || _pingAllRunning.value) return
+        val targets = _profiles.value
+        if (targets.isEmpty()) {
+            postMessage(appContext.getString(R.string.error_no_configs))
+            return
+        }
+        viewModelScope.launch {
+            _fastestRunning.value = true
+            try {
+                var best: ProxyProfile? = null
+                var bestMs = Int.MAX_VALUE
+                targets.chunked(4).forEach { batch ->
+                    val results = batch.map { p ->
+                        async(Dispatchers.IO) {
+                            val ms = AralCoreManager.measureDelay(
+                                p, _settings.value, _settings.value.testUrl
+                            ).toInt()
+                            p to ms
+                        }
+                    }.awaitAll()
+                    _pings.value = _pings.value + results.associate { it.first.id to it.second }
+                    results.forEach { (profile, ms) ->
+                        if (ms >= 0 && ms < bestMs) {
+                            bestMs = ms
+                            best = profile
+                        }
+                    }
+                }
+                val winner = best
+                if (winner != null) {
+                    selectProfile(winner.id)
+                    postMessage(
+                        appContext.getString(R.string.fastest_selected, winner.name, bestMs)
+                    )
+                } else {
+                    postMessage(appContext.getString(R.string.fastest_failed))
+                }
+            } finally {
+                _fastestRunning.value = false
+            }
+        }
+    }
+
     fun pingSites() {
         if (_sitePingRunning.value) return
         val profile = _selectedProfile.value
@@ -528,6 +606,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBypassLan(value: Boolean) {
         viewModelScope.launch { store.setBypassLan(value) }
+    }
+
+    fun setSplitTunnel(mode: Int, apps: Set<String>) {
+        viewModelScope.launch { store.setSplitTunnel(mode, apps) }
+    }
+
+    fun setAutoSyncSubs(value: Boolean) {
+        viewModelScope.launch { store.setAutoSyncSubs(value) }
     }
 
     fun toggleTheme() {

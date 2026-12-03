@@ -10,13 +10,22 @@ data class UserSubscription(
     val name: String,
     val url: String,
     val lastSync: Long = 0L,
-    val pinned: Boolean = false
-)
+    val pinned: Boolean = false,
+    /** Parsed from the `subscription-userinfo` response header (bytes). */
+    val upload: Long = 0L,
+    val download: Long = 0L,
+    val total: Long = 0L,
+    /** Unix time in seconds; 0 = unlimited / unknown. */
+    val expire: Long = 0L
+) {
+    val used: Long get() = upload + download
+}
 
 data class SubSyncResult(
     val subscription: UserSubscription,
     val profiles: List<ProxyProfile>,
-    val error: String?
+    val error: String?,
+    val usage: UserSubscription? = null
 )
 
 /**
@@ -48,6 +57,10 @@ object SubscriptionManager {
                             sub, emptyList(), "خطای سرور: HTTP ${response.code}"
                         )
                     }
+                    // Traffic / expiry published by the subscription panel.
+                    val usage = parseUserInfo(
+                        response.header("subscription-userinfo"), sub
+                    )
                     val body = response.body?.string()
                     if (body.isNullOrBlank()) {
                         return@withContext SubSyncResult(sub, emptyList(), "پاسخ خالی از سرور")
@@ -59,15 +72,40 @@ object SubscriptionManager {
                                 ?.copy(groupName = name)
                         }
                     if (profiles.isEmpty()) {
-                        SubSyncResult(sub, emptyList(), "هیچ کانفیگ معتبری در پاسخ نبود")
+                        SubSyncResult(sub, emptyList(), "هیچ کانفیگ معتبری در پاسخ نبود", usage)
                     } else {
-                        SubSyncResult(sub, profiles, null)
+                        SubSyncResult(sub, profiles, null, usage)
                     }
                 }
             } catch (e: Exception) {
                 SubSyncResult(sub, emptyList(), e.message ?: "خطای شبکه")
             }
         }
+
+    /**
+     * Parses `upload=1; download=2; total=3; expire=1700000000` (v2rayNG /
+     * Marzban / x-ui convention). Returns null when the header is absent.
+     */
+    fun parseUserInfo(header: String?, base: UserSubscription): UserSubscription? {
+        if (header.isNullOrBlank()) return null
+        var up = 0L
+        var down = 0L
+        var total = 0L
+        var expire = 0L
+        var found = false
+        header.split(';', ',').forEach { part ->
+            val key = part.substringBefore('=').trim().lowercase()
+            val value = part.substringAfter('=', "").trim().toLongOrNull() ?: return@forEach
+            when (key) {
+                "upload" -> { up = value; found = true }
+                "download" -> { down = value; found = true }
+                "total" -> { total = value; found = true }
+                "expire" -> { expire = value; found = true }
+            }
+        }
+        if (!found) return null
+        return base.copy(upload = up, download = down, total = total, expire = expire)
+    }
 
     /** If the payload looks like base64 (no "://"), decode it. */
     fun decodeIfNeeded(body: String): String {

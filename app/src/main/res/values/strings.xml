@@ -132,4 +132,24 @@
 
     <!-- Service notification -->
     <string name="notif_channel">وضعیت اتصال VPN</string>
+
+    <!-- v2.3.0 features -->
+    <string name="fastest_server">انتخاب سریع‌ترین سرور</string>
+    <string name="fastest_running">در حال یافتن بهترین سرور…</string>
+    <string name="fastest_selected">سریع‌ترین سرور: %1$s (%2$d میلی‌ثانیه)</string>
+    <string name="fastest_failed">هیچ سروری پاسخ نداد</string>
+    <string name="split_tunnel">پروکسی تفکیکی برنامه‌ها</string>
+    <string name="split_mode_off">همهٔ برنامه‌ها</string>
+    <string name="split_mode_only">فقط برنامه‌های انتخابی</string>
+    <string name="split_mode_except">همه به‌جز برنامه‌های انتخابی</string>
+    <string name="split_apps_count">%1$d برنامه</string>
+    <string name="no_apps">برنامه‌ای یافت نشد</string>
+    <string name="auto_sync_subs">به‌روزرسانی روزانهٔ اشتراک‌ها</string>
+    <string name="share">اشتراک‌گذاری</string>
+    <string name="share_qr">کد QR کانفیگ</string>
+    <string name="copy_link">کپی لینک</string>
+    <string name="share_unavailable">لینک این کانفیگ قابل ساخت نیست</string>
+    <string name="sub_usage">%1$s از %2$s</string>
+    <string name="sub_expire_days">%1$d روز باقی‌مانده</string>
+    <string name="sub_expired">منقضی شده</string>
 </resources>

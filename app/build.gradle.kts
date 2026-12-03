@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +13,8 @@ android {
         applicationId = "com.aral.vpn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.2.0"
+        versionCode = 8
+        versionName = "2.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -58,6 +60,13 @@ android {
         buildConfig = true
     }
 
+    // Lint's whole-app analysis needs far more RAM than the release build on
+    // low-memory machines; it is still available via `gradle lint`.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
@@ -74,7 +83,34 @@ android {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Xray core (libv2ray.aar)
+// The prebuilt gomobile binding is ~60 MB, so it is not stored in git. It is
+// fetched once into app/libs/ the first time the project is configured; if the
+// download is blocked, put the AAR there manually (any 2dust release works).
+// ---------------------------------------------------------------------------
+val libV2RayVersion = "v26.12.2"
+val libV2RayAar = layout.projectDirectory.file("libs/libv2ray.aar").asFile
+
 dependencies {
+    if (!libV2RayAar.exists() || libV2RayAar.length() < 1_000_000L) {
+        libV2RayAar.parentFile?.mkdirs()
+        val url = "https://github.com/2dust/AndroidLibXrayLite/releases/" +
+            "download/$libV2RayVersion/libv2ray.aar"
+        logger.lifecycle("ARAL: downloading Xray core $libV2RayVersion")
+        try {
+            URI(url).toURL().openStream().use { input ->
+                libV2RayAar.outputStream().use { output -> input.copyTo(output) }
+            }
+        } catch (e: Exception) {
+            throw GradleException(
+                "Could not download $url\n" +
+                    "Download it manually and save it as ${libV2RayAar.path}.",
+                e
+            )
+        }
+    }
+
     // libv2ray.aar — the SAME prebuilt gomobile binding v2rayNG 2.3.x ships
     // (2dust/AndroidLibXrayLite release): in-process Xray-core with the
     // gVisor `tun` inbound + go.Seq bridge. Also provides libgojni.so.

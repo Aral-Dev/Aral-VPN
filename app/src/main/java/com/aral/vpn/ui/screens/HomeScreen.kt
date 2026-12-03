@@ -32,9 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,6 +84,7 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     val down by viewModel.downSpeed.collectAsState()
     val sitePings by viewModel.sitePings.collectAsState()
     val siteRunning by viewModel.sitePingRunning.collectAsState()
+    val fastestRunning by viewModel.fastestRunning.collectAsState()
 
     // VPN permission flow
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -179,6 +183,35 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 running = siteRunning,
                 onStart = { viewModel.pingSites() }
             )
+        }
+
+        // One-tap fastest server (real delay through each node)
+        item {
+            FilledTonalButton(
+                onClick = { viewModel.autoSelectFastest() },
+                enabled = !fastestRunning && profiles.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (fastestRunning) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Bolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (fastestRunning) R.string.fastest_running else R.string.fastest_server
+                    ),
+                    maxLines = 1
+                )
+            }
         }
 
         // Selected server + quick switcher

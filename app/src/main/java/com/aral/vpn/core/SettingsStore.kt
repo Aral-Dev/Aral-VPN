@@ -21,7 +21,12 @@ data class AppSettings(
     val autoConnect: Boolean = false,
     val remoteDns: String = "1.1.1.1",
     val bypassLan: Boolean = true,
-    val darkTheme: Boolean = true
+    val darkTheme: Boolean = true,
+    /** 0 = whole device, 1 = only listed apps, 2 = all apps except listed. */
+    val splitMode: Int = 0,
+    val splitApps: Set<String> = emptySet(),
+    /** Refresh subscriptions once per day when the app opens. */
+    val autoSyncSubs: Boolean = true
 )
 
 private val Context.aralDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -47,6 +52,9 @@ class SettingsStore(private val context: Context) {
         val KEY_BYPASS_LAN = booleanPreferencesKey("bypass_lan")
         val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
         val KEY_SELECTED_ID = stringPreferencesKey("selected_profile_id")
+        val KEY_SPLIT_MODE = intPreferencesKey("split_mode")
+        val KEY_SPLIT_APPS = stringPreferencesKey("split_apps")
+        val KEY_AUTO_SYNC_SUBS = booleanPreferencesKey("auto_sync_subs")
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
@@ -60,7 +68,14 @@ class SettingsStore(private val context: Context) {
             autoConnect = p[KEY_AUTO_CONNECT] ?: false,
             remoteDns = p[KEY_REMOTE_DNS] ?: "1.1.1.1",
             bypassLan = p[KEY_BYPASS_LAN] ?: true,
-            darkTheme = p[KEY_DARK_THEME] ?: true
+            darkTheme = p[KEY_DARK_THEME] ?: true,
+            splitMode = (p[KEY_SPLIT_MODE] ?: 0).coerceIn(0, 2),
+            splitApps = (p[KEY_SPLIT_APPS] ?: "")
+                .split('\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet(),
+            autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true
         )
     }
 
@@ -88,6 +103,17 @@ class SettingsStore(private val context: Context) {
         context.aralDataStore.edit { it[KEY_DARK_THEME] = value }
     }
 
+    suspend fun setSplitTunnel(mode: Int, apps: Set<String>) {
+        context.aralDataStore.edit {
+            it[KEY_SPLIT_MODE] = mode.coerceIn(0, 2)
+            it[KEY_SPLIT_APPS] = apps.sorted().joinToString("\n")
+        }
+    }
+
+    suspend fun setAutoSyncSubs(value: Boolean) {
+        context.aralDataStore.edit { it[KEY_AUTO_SYNC_SUBS] = value }
+    }
+
     // -------------------------------------------------------- subscriptions
 
     suspend fun saveSubs(subs: List<UserSubscription>) {
@@ -100,6 +126,10 @@ class SettingsStore(private val context: Context) {
                             .put("url", s.url)
                             .put("lastSync", s.lastSync)
                             .put("pinned", s.pinned)
+                            .put("upload", s.upload)
+                            .put("download", s.download)
+                            .put("total", s.total)
+                            .put("expire", s.expire)
                     )
                 }
             }.toString()
@@ -147,7 +177,11 @@ class SettingsStore(private val context: Context) {
                     it.optString("name", ""),
                     it.optString("url", ""),
                     it.optLong("lastSync", 0L),
-                    it.optBoolean("pinned", false)
+                    it.optBoolean("pinned", false),
+                    it.optLong("upload", 0L),
+                    it.optLong("download", 0L),
+                    it.optLong("total", 0L),
+                    it.optLong("expire", 0L)
                 )
             }
         }

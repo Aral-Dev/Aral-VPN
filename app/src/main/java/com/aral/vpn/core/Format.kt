@@ -14,6 +14,18 @@ fun formatBytes(bytesPerSec: Long): String {
     }
 }
 
+/** Human readable data amount (bytes), used by subscription usage. */
+fun formatSize(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val b = bytes.toDouble()
+    return when {
+        b >= 1024.0 * 1024 * 1024 -> String.format(Locale.US, "%.2f GB", b / (1024.0 * 1024 * 1024))
+        b >= 1024.0 * 1024 -> String.format(Locale.US, "%.1f MB", b / (1024.0 * 1024))
+        b >= 1024.0 -> String.format(Locale.US, "%.0f KB", b / 1024.0)
+        else -> String.format(Locale.US, "%.0f B", b)
+    }
+}
+
 fun formatDuration(seconds: Long): String {
     val s = seconds % 60
     val m = (seconds / 60) % 60
