@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 
 private val DarkColors = darkColorScheme(
     primary = AralSand,
@@ -53,9 +54,13 @@ private val LightColors = lightColorScheme(
 /** ARAL brand theme with a persisted dark/light mode. */
 @Composable
 fun AralTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
+    // Bodoni Moda covers Latin only. Persian UI keeps the system family so
+    // headings never fall back to empty glyph boxes.
+    val language = LocalConfiguration.current.locales[0].language
+    val typography = if (language.startsWith("en")) AralTypography else AralTypographyFa
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = AralTypography,
+        typography = typography,
         content = content
     )
 }

@@ -146,7 +146,10 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge
+                    // Always Latin, so the serif brand face applies in both languages.
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = com.aral.vpn.ui.theme.BodoniModa
+                    )
                 )
                 Spacer(Modifier.weight(1f))
                 ThemeToggle(

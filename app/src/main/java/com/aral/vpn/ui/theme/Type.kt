@@ -25,59 +25,63 @@ val BodoniModa = FontFamily(
     Font(R.font.bodoni_moda_bold, FontWeight.Bold)
 )
 
-/** Body/label text: default family (best Persian legibility at small sizes). */
-val AralTypography = Typography(
+/**
+ * Builds the type scale. `display` is Bodoni Moda for the English UI and the
+ * system family for Persian, where a Latin-only serif would leave empty boxes
+ * on headings. Body/label text always stays on the system family.
+ */
+fun aralTypography(display: FontFamily = FontFamily.Default): Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.Bold,
         fontSize = 54.sp,
         lineHeight = 60.sp,
         letterSpacing = (-0.5).sp
     ),
     displayMedium = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.Bold,
         fontSize = 42.sp,
         lineHeight = 48.sp
     ),
     displaySmall = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.Bold,
         fontSize = 30.sp,
         lineHeight = 36.sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.SemiBold,
         fontSize = 26.sp,
         lineHeight = 32.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.SemiBold,
         fontSize = 23.sp,
         lineHeight = 29.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 23.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = BodoniModa,
+        fontFamily = display,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 21.sp
@@ -119,3 +123,9 @@ val AralTypography = Typography(
         lineHeight = 15.sp
     )
 )
+
+/** English (Bodoni Moda) scale. */
+val AralTypography: Typography = aralTypography(BodoniModa)
+
+/** Persian scale: system family, which renders Persian correctly. */
+val AralTypographyFa: Typography = aralTypography()
