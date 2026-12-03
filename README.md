@@ -1,384 +1,116 @@
-# ARAL VPN 🚀
-### A Modern Android VPN Client Powered by Xray Core
+# ARAL VPN — اندروید (کلاینت V2Ray / Xray)
 
-<p align="center">
-  <strong>A modern, lightweight and feature-rich Android VPN client with a dedicated ARAL Panel integration.</strong>
-</p>
-
-<p align="center">
-  <img src="app/src/main/res/drawable-nodpi/aral_logo.png" width="150" alt="ARAL VPN Logo"/>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white"/>
-  <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white"/>
-  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white"/>
-  <img src="https://img.shields.io/badge/Core-Xray-111111?style=for-the-badge"/>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.1-blue"/>
-  <img src="https://img.shields.io/badge/Min%20SDK-26-orange"/>
-  <img src="https://img.shields.io/badge/Target%20SDK-34-green"/>
-  <img src="https://img.shields.io/badge/Status-Active-success"/>
-</p>
+کلاینت مدرن VPN مبتنی بر هسته **Xray** برای اندروید، با رابط کاربری فارسی، تم تیرهٔ مشکی/سفید و Jetpack Compose.
 
 ---
 
-## ✨ Overview
+## معماری کلی
 
-**ARAL VPN** is a modern Android VPN client built with Kotlin, Jetpack Compose and the Xray core.
-
-Designed with a clean interface, powerful server management tools and seamless integration with the ARAL management panel, it provides a unified environment for managing VPN connections, importing configurations and monitoring network performance.
-
-ARAL VPN combines a dedicated panel integration with support for personal subscription links and manual server configurations.
-
-### 🎯 Key Highlights
-
-- Modern Android interface built with Jetpack Compose.
-- Xray-powered VPN engine.
-- Dedicated ARAL Panel integration.
-- Multiple configuration and subscription management.
-- Real connection latency testing.
-- Live upload and download statistics.
-- QR code and file-based configuration importing.
-- Advanced connection settings.
-- Automatic VPN connection after device reboot.
-
----
-
-## 🚀 Features
-
-### 🏠 1. Home Dashboard
-
-A centralized dashboard for controlling and monitoring your VPN connection.
-
-- Connect and disconnect with one tap.
-- Real-time connection status.
-- Live download speed monitoring.
-- Live upload speed monitoring.
-- Current server latency.
-- Quick server selection.
-- Connection status notification.
-
-### 🌐 2. Server Management
-
-Manage all your available VPN configurations in one place.
-
-- Synchronize configurations from the ARAL panel.
-- View available servers.
-- Select your preferred server.
-- Test individual server latency.
-- Test all servers simultaneously.
-- Organize panel, subscription and manual configurations.
-- Delete user-imported configurations.
-
-### 🔄 3. Subscription Management
-
-Import and manage multiple VPN subscriptions.
-
-Supported functionality:
-
-- Add multiple subscription URLs.
-- Synchronize subscriptions manually.
-- Track the last synchronization time.
-- Import individual configuration links.
-- Import configurations through QR codes.
-- Import configurations from text files.
-- Decode Base64-encoded subscription responses.
-
-### 🔐 4. ARAL Panel Integration
-
-Connect the application directly to your ARAL management panel.
-
-**Integration workflow:**
-
-1. Enter your panel URL.
-2. Enter your application token.
-3. Save your settings.
-4. Synchronize configurations from the panel.
-5. Access the available servers in the application.
-
-**API Endpoint:**
-
-`GET /api/app/configs?token=APP_TOKEN`
-
-Panel-provided configurations are displayed using their assigned names, such as `Aral 1`, `Aral 2`, etc. The original share link is not retained in the panel profile's raw-link display field.
-
-### ⚙️ 5. Advanced Settings
-
-Customize your connection behavior.
-
-| Setting | Description |
-|---|---|
-| Panel URL | Configure your ARAL panel address |
-| App Token | Authenticate with the panel API |
-| SOCKS Port | Configure the local SOCKS port |
-| Test URL | Customize the connection test endpoint |
-| Remote DNS | Configure remote DNS |
-| Auto Connect | Automatically reconnect after device boot |
-| Bypass LAN | Bypass local network traffic |
-| Log Viewer | Inspect core runtime logs |
-
-### 📊 6. Network Diagnostics
-
-Monitor connectivity and test network latency through the selected VPN profile.
-
-Built-in test destinations:
-
-- Google
-- Cloudflare
-- YouTube
-- Gemini
-- Apple
-- Samsung
-
-The application measures HTTP response latency through the selected proxy profile.
-
-### 🔔 7. Background VPN Service
-
-ARAL VPN uses Android's `VpnService` to maintain VPN connectivity.
-
-- Foreground VPN service.
-- Persistent connection notification.
-- Live upload and download statistics.
-- Connection duration tracking.
-- Quick disconnect action from notification.
-- Optional automatic connection after device reboot.
-
----
-
-## 🔌 Supported Protocols
-
-ARAL VPN recognizes the following configuration formats:
-
-| Protocol | Import / Parsing | Connection |
-|---|---|---|
-| VLESS | ✅ | ✅ |
-| VMess | ✅ | ✅ |
-| Trojan | ✅ | ✅ |
-| Shadowsocks | ✅ | ✅ |
-| SOCKS | ✅ | ✅ |
-| HTTP | ✅ | ✅ |
-| Hysteria2 | ✅ | Not currently supported |
-| TUIC | ✅ | Not currently supported |
-| Juicity | ✅ | Not currently supported |
-
-**Note:** Protocol parsing does not necessarily mean that the bundled Xray engine can establish a connection using that protocol. Hysteria2, TUIC and Juicity are currently recognized during import but are not supported by the connection implementation.
-
----
-
-## 🛠️ Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Kotlin | Main programming language |
-| Jetpack Compose | Modern declarative UI |
-| Material 3 | UI components |
-| Xray Core | Proxy and VPN engine |
-| Android VpnService | VPN tunnel management |
-| Kotlin Coroutines | Asynchronous operations |
-| StateFlow | Reactive state management |
-| DataStore | Persistent application settings |
-| OkHttp | Panel and subscription networking |
-| ZXing | QR code scanning |
-| Gradle | Build system |
-
----
-
-## 🏗️ Project Architecture
-
-```text
-ARAL-VPN/
-│
-├── app/
-│   ├── libs/
-│   │   └── libv2ray.aar
-│   │
-│   └── src/main/
-│       │
-│       ├── assets/
-│       │   ├── geoip.dat
-│       │   └── geosite.dat
-│       │
-│       ├── java/com/aral/vpn/
-│       │   │
-│       │   ├── AralApp.kt
-│       │   ├── MainActivity.kt
-│       │   │
-│       │   ├── core/
-│       │   │   ├── AralConfigManager.kt
-│       │   │   ├── AralCoreManager.kt
-│       │   │   ├── ConfigParser.kt
-│       │   │   ├── Format.kt
-│       │   │   ├── PanelSyncManager.kt
-│       │   │   ├── ProfileRepository.kt
-│       │   │   ├── SettingsStore.kt
-│       │   │   └── SubscriptionManager.kt
-│       │   │
-│       │   ├── service/
-│       │   │   ├── AralVpnService.kt
-│       │   │   └── BootReceiver.kt
-│       │   │
-│       │   ├── ui/
-│       │   │   ├── AralRoot.kt
-│       │   │   ├── components/
-│       │   │   ├── screens/
-│       │   │   └── theme/
-│       │   │
-│       │   └── viewmodel/
-│       │       └── AralViewModel.kt
-│       │
-│       └── res/
-│
-├── gradle/
-│   └── wrapper/
-│
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties
-└── README.md
+```
+aral-vpn/
+├── settings.gradle.kts / build.gradle.kts / gradle.properties
+├── gradle/wrapper/gradle-wrapper.properties      (Gradle 8.6)
+└── app/
+    ├── build.gradle.kts                          (AGP 8.4.x, Kotlin 1.9.24, Compose BOM 2024.05.00)
+    ├── proguard-rules.pro
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── res/                                  (strings فارسی + values-en انگلیسی، لوگو، آیکون نوتیفیکیشن)
+        └── java/com/aral/vpn/
+            ├── MainActivity.kt                   (ورود Compose + فلو مجوز VPN و نوتیفیکیشن)
+            ├── AralApp.kt                        (Application + نوتیفیکیشن چنل)
+            ├── core/
+            │   ├── ConfigParser.kt               (پارس لینک‌ها: vmess/vless/trojan/ss/ssr/hysteria2/tuic/juicity/socks/http)
+            │   ├── XrayConfigBuilder.kt          (ساخت کانفیگ کامل JSON هستهٔ Xray)
+            │   ├── XrayCoreEngine.kt             (شیم بایندینگ gomobile — تنها نقطهٔ تماس با هسته)
+            │   ├── TcpingService.kt              (tcping کوروتینی + تست همه با همزمانی)
+            │   ├── SubscriptionManager.kt        (دریافت سابسکریپشن کاربر با UA v2rayNG)
+            │   ├── PanelSyncManager.kt           (دریافت کانفیگ‌های پنل ARAL)
+            │   ├── ProfileRepository.kt          (لیست یکپارچهٔ پروفایل‌ها)
+            │   ├── SettingsStore.kt              (DataStore + JSON)
+            │   └── Format.kt                     (فرمت سرعت/زمان/پینگ)
+            ├── service/
+            │   ├── AralVpnService.kt             (VpnService فورگراند + نوتیفای تایمر/سرعت + اکشن قطع)
+            │   ├── TunPump.kt                    (پل TUN → SOCKS محلی — نقطهٔ تعویض tun2socks)
+            │   └── BootReceiver.kt               (اتصال خودکار پس از بوت)
+            ├── ui/
+            │   ├── AralRoot.kt                   (Scaffold + نوار پایین ۴ تب + Crossfade)
+            │   ├── theme/ (Theme/Color/Type)     (تم تیره فقط: پس‌زمینه 0A0A0B، سطح 141416)
+            │   ├── components/ (ConnectButton + ConfigCard و …)
+            │   └── screens/ (Home/Configs/Subscriptions/Settings)
+            └── viewmodel/AralViewModel.kt        (StateFlow، ماشین حالت اتصال، تایم‌اوت ۱۵ ثانیه)
 ```
 
-### Architecture Responsibilities
+## جریان کانفیگ‌ها
 
-- **core:** Configuration parsing, Xray management, panel synchronization, subscriptions and persistent settings.
-- **service:** VPN lifecycle, background execution and boot receiver.
-- **ui:** Application screens, components and visual theme.
-- **viewmodel:** Application state, connection management and UI communication.
+- **کانفیگ‌های پنل**: از `GET {PANEL_URL}/api/app/configs?token={APP_TOKEN}` دریافت می‌شوند.
+  **فقط** با نام بازگشتیِ پنل (همیشه `Aral N`) نمایش داده می‌شوند. لینک خام، آدرس، پورت و هر هویت دیگری سرور
+  برای پروفایل‌های پنل نگهداری یا رندر **نمی‌شود** (`rawLink = null`).
+- **سابسکریپشن‌ها و کانفیگ‌های دستیِ خودِ کاربر**: مثل v2rayNG، کاربر لینک‌های خودش را می‌بیند (طبیعی است).
 
----
+## ساخت پروژه
 
-## 📱 Requirements
+1. **Android Studio** جدید (Koala/Jellyfish به بعد) + **JDK 17**.
+2. پوشه را باز کنید (File → Open) و اجازه دهید Gradle سینک شود.
+3. `Run ▶` یا برای خروجی نهایی: `Build → Generate Signed App Bundle / APK`.
 
-| Requirement | Version |
-|---|---|
-| Android Studio | Recent stable version |
-| JDK | 17 |
-| Android SDK | API 34 |
-| Minimum Android | Android 8.0 (API 26) |
-| Gradle | 8.6 |
-| Android Gradle Plugin | 8.4.2 |
-| Kotlin | 1.9.24 |
-
-### Supported Architectures
-
-- ARM64-v8a
-- x86_64
-
----
-
-## 🔨 Build From Source
-
-### 1. Clone the Repository
+از خط فرمان:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/ARAL-VPN.git
-
-cd ARAL-VPN
+./gradlew :app:assembleRelease   # یا assembleDebug
 ```
 
-### 2. Configure the Xray Dependency
+> اگر فایل `gradlew` در بسته نبود: در Android Studio منوی File → Sync، یا
+> `gradle wrapper --gradle-version 8.6` را یک‌بار اجرا کنید تا wrapper ساخته شود.
 
-Place the required Xray binding library in:
+### وابستگی هستهٔ Xray (مهم)
 
-```text
-app/libs/libv2ray.aar
+پروژه از این وابستگی استفاده می‌کند:
+
+```kotlin
+repositories { maven("https://jitpack.io") }
+implementation("com.github.2dust:AndroidLibXrayLite:v1.8.10")
 ```
 
-The current project uses a locally bundled AAR dependency.
+**اگر JitPack آن را resolve نکرد** (بسته به وضعیت build های JitPack ممکن است):
 
-Make sure the required library is available before building.
+1. مخزن `github.com/2dust/AndroidLibXrayLite` را کلون کنید و طبق راهنمای خودِ مخزن AAR بسازید
+   (نیازمند Go + gomobile + NDK است؛ خروجی معمولاً `app/libs/libv2ray.aar` نام دارد).
+2. AAR را در `app/libs/` بگذارید.
+3. در `app/build.gradle.kts` این خط را جایگزین کنید:
 
-### 3. Open in Android Studio
-
-Open the project directory and allow Gradle synchronization to complete.
-
-Make sure JDK 17 and Android SDK 34 are installed.
-
-### 4. Build the Application
-
-```bash
-gradle :app:assembleDebug
+```kotlin
+implementation(files("libs/libv2ray.aar"))
 ```
 
-Or use Android Studio:
+**بررسی نام متدهای بایندینگ:** تمام فراخوانی‌های هسته در یک فایل جمع شده است:
+`core/XrayCoreEngine.kt`. اگر نام متدها در نسخهٔ AAR شما متفاوت بود (مثلاً
+`setConfigureFile` به‌جای `setConfigure`، یا `getIsRunning()` به‌جای `isRunning`)،
+فقط همان ۱–۲ خط را در آن فایل اصلاح کنید؛ بقیهٔ برنامه تغییری نمی‌خواهد.
 
-`Build → Build Bundle(s) / APK(s) → Build APK(s)`
+## تنظیم اتصال به پنل
 
-The generated debug APK will be available under:
+1. تب **تنظیمات** → فیلدهای «آدرس پنل» و «توکن اپلیکیشن» را پر کنید و ذخیره کنید.
+   - آدرس پنل مثلاً: `https://panel.example.com`
+   - توکن همان `APP_TOKEN` است که پنل برای API اپ برمی‌گرداند/تعیین می‌کند.
+2. تب **سابسکریپشن** → دکمهٔ «همگام‌سازی از پنل» → کانفیگ‌ها به‌صورت `Aral 1`، `Aral 2`، … ظاهر می‌شوند.
+3. تب **سرورها** → تست پینگ (تکی/همه) و انتخاب سرور.
+4. تب **خانه** → دکمهٔ بزرگ اتصال؛ بار اول مجوز VPN + (اندروید ۱۳+) مجوز نوتیفیکیشن گرفته می‌شود و انتخاب کاربر به‌خاطر سپرده می‌شود.
 
-```text
-app/build/outputs/apk/debug/
-```
+## امضای خروجی (Signed APK)
 
-### 5. Release Build
+1. `Build → Generate Signed App Bundle / APK → APK`
+2. Keystore بسازید یا انتخاب کنید، نوع `release` را برگزینید.
+3. خروجی در `app/release/` ساخته می‌شود.
 
-Configure your own signing keystore locally before generating a signed release APK.
+## نکات فنی
 
-**Never commit private signing keys, passwords or keystore configuration files to the repository.**
-
----
-
-## 🔗 Connect to ARAL Panel
-
-To use the panel integration:
-
-1. Open the application.
-2. Navigate to Settings.
-3. Enter your panel URL.
-4. Enter your App Token.
-5. Save the settings.
-6. Open Subscriptions.
-7. Select Synchronize from Panel.
-8. Your available configurations will appear in the application.
-
----
-
-## 🔒 Security Notes
-
-- Never publish private signing keys or passwords.
-- Never expose production App Tokens.
-- Use HTTPS for panel communication.
-- Keep private subscription URLs and server credentials out of screenshots and public issue reports.
-- Review third-party dependency licenses before redistributing bundled binaries.
-
----
-
-## 🗺️ Roadmap
-
-Potential future improvements:
-
-- [ ] Additional proxy protocol support.
-- [ ] Enhanced connection diagnostics.
-- [ ] More advanced traffic statistics.
-- [ ] Improved subscription management.
-- [ ] Connection profiles and customization.
-- [ ] Additional interface themes.
-- [ ] Performance and battery optimizations.
-
----
-
-## 🤝 Contributing
-
-Contributions, bug reports and feature suggestions are welcome.
-
-If you discover an issue or have an idea for improving ARAL VPN, feel free to open a GitHub Issue or submit a Pull Request.
-
----
-
-## 📄 License
-
-A license has not yet been specified.
-
-Please contact the project owner before redistributing or using this project commercially. A license should be added before declaring the repository open source.
-
----
-
-<p align="center">
-  <strong>ARAL VPN</strong>
-  <br/>
-  Built with Kotlin, Jetpack Compose and Xray Core.
-  <br/>
-  <sub>Secure connectivity. Simple management. Modern experience.</sub>
-</p>
+- **TUN**: MTU 8500، آدرس `26.26.26.1/24`، مسیر `0.0.0.0/0` و `::/0`، DNS ریموت قابل تنظیم.
+- **مسیر داده (data path)**: `service/TunPump.kt` یک پل ساده و آزمایشی بین TUN و inbound سوکس محلی Xray است.
+  برای ورود به فاز تولید، بدنهٔ `TunPump.start()` را با فراخوانی یک ماژول `tun2socks` نیتیو
+  (پیشنهاد: [hev-socks5-tunnel](https://github.com/hev/hev-socks5-tunnel)) جایگزین کنید؛
+  TUN FD، پورت سوکس و تابع `protect` آمادهٔ تحویل به آن ماژول هستند و بقیهٔ برنامه بدون تغییر می‌ماند.
+- **پروتکل‌ها**: هستهٔ Xray از `vless/vmess/trojan/ss/socks/http` پشتیبانی می‌کند؛
+  لینک‌های `hysteria2/tuic/juicity` پارس و ذخیره می‌شوند ولی هنگام اتصال با پیام شفاف رد می‌شوند
+  (هستهٔ Xray این پروتکل‌ها را ندارد).
+- **آیکون/لوگو**: در `mipmap-xxxhdpi` و `drawable-nodpi/aral_logo.png`.
