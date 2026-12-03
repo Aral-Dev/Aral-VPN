@@ -1,0 +1,544 @@
+package com.aral.vpn.viewmodel
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.aral.vpn.R
+import com.aral.vpn.core.ConfigParser
+import com.aral.vpn.core.AppSettings
+import com.aral.vpn.core.ProfileRepository
+import com.aral.vpn.core.ProxyProfile
+import com.aral.vpn.core.SettingsStore
+import com.aral.vpn.core.SubscriptionManager
+import com.aral.vpn.core.AralCoreManager
+import com.aral.vpn.core.UserSubscription
+import com.aral.vpn.service.AralVpnService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+
+enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, STOPPING }
+
+/**
+ * Single source of truth for the UI. StateFlow-based.
+ *
+ * Connection state machine:
+ *   Disconnected --connect--> Connecting(timeout 15s) --service ok--> Connected
+ *   Connected/Connecting --disconnect--> Stopping --service--> Disconnected
+ */
+class AralViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val appContext: Application = getApplication()
+    private val store = SettingsStore(appContext)
+
+    // ------------------------------------------------------------- state
+
+    private val _settings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _profiles = MutableStateFlow<List<ProxyProfile>>(emptyList())
+    val profiles: StateFlow<List<ProxyProfile>> = _profiles.asStateFlow()
+
+    private val _selectedId = MutableStateFlow<String?>(null)
+    val selectedId: StateFlow<String?> = _selectedId.asStateFlow()
+
+    private val _selectedProfile = MutableStateFlow<ProxyProfile?>(null)
+    val selectedProfileFlow: StateFlow<ProxyProfile?> = _selectedProfile.asStateFlow()
+
+    private val _connState = MutableStateFlow(ConnState.DISCONNECTED)
+    val connState: StateFlow<ConnState> = _connState.asStateFlow()
+
+    private val _pings = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val pings: StateFlow<Map<String, Int>> = _pings.asStateFlow()
+
+    private val _pingAllRunning = MutableStateFlow(false)
+    val pingAllRunning: StateFlow<Boolean> = _pingAllRunning.asStateFlow()
+
+    private val _pingingSubName = MutableStateFlow<String?>(null)
+    val pingingSubName: StateFlow<String?> = _pingingSubName.asStateFlow()
+
+    /** Multi-site real-ping results: site name → ms (AralCoreManager.PING_* sentinels). */
+    private val _sitePings = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val sitePings: StateFlow<Map<String, Int>> = _sitePings.asStateFlow()
+
+    private val _sitePingRunning = MutableStateFlow(false)
+    val sitePingRunning: StateFlow<Boolean> = _sitePingRunning.asStateFlow()
+
+    private val _syncingSubName = MutableStateFlow<String?>(null)
+    val syncingSubName: StateFlow<String?> = _syncingSubName.asStateFlow()
+
+    private val _syncingSubs = MutableStateFlow(false)
+    val syncingSubs: StateFlow<Boolean> = _syncingSubs.asStateFlow()
+
+    private val _timerSeconds = MutableStateFlow(0L)
+    val timerSeconds: StateFlow<Long> = _timerSeconds.asStateFlow()
+
+    private val _upSpeed = MutableStateFlow(0L)
+    val upSpeed: StateFlow<Long> = _upSpeed.asStateFlow()
+
+    private val _downSpeed = MutableStateFlow(0L)
+    val downSpeed: StateFlow<Long> = _downSpeed.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    // -------------------------------------------------------- service events
+
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AralVpnService.ACTION_STATE) return
+            intent.getStringExtra(AralVpnService.EXTRA_ERROR)?.let { postMessage(it) }
+            val stateStr = intent.getStringExtra(AralVpnService.EXTRA_STATE)
+            val state = runCatching { ConnState.valueOf(stateStr ?: "") }.getOrNull()
+            when (state) {
+                ConnState.CONNECTED -> {
+                    _connState.value = ConnState.CONNECTED
+                    _timerSeconds.value = intent.getLongExtra(AralVpnService.EXTRA_SECONDS, 0)
+                }
+                ConnState.CONNECTING -> _connState.value = ConnState.CONNECTING
+                ConnState.DISCONNECTED -> {
+                    _connState.value = ConnState.DISCONNECTED
+                    _timerSeconds.value = 0
+                    _upSpeed.value = 0
+                    _downSpeed.value = 0
+                }
+                null -> Unit
+                ConnState.STOPPING -> _connState.value = ConnState.STOPPING
+            }
+            if (state == ConnState.CONNECTED) {
+                _upSpeed.value = intent.getLongExtra(AralVpnService.EXTRA_UP, 0)
+                _downSpeed.value = intent.getLongExtra(AralVpnService.EXTRA_DOWN, 0)
+            }
+        }
+    }
+
+    init {
+        ContextCompat.registerReceiver(
+            appContext,
+            stateReceiver,
+            IntentFilter(AralVpnService.ACTION_STATE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        viewModelScope.launch {
+            var firstEmission = true
+            store.settings.collect { settings ->
+                _settings.value = settings
+                if (firstEmission) {
+                    firstEmission = false
+                    // 2.1.0 introduced grouped subscriptions. Configs saved by
+                    // older builds have no group; refresh once so they get one.
+                    val hasLegacy = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
+                        .any { it.source == "sub" && it.groupName.isBlank() }
+                    if (hasLegacy && settings.customSubs.isNotEmpty()) {
+                        syncSubscriptions()
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            _selectedId.value = store.readSelectedId()
+            refreshProfiles()
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { appContext.unregisterReceiver(stateReceiver) }
+        super.onCleared()
+    }
+
+    // ---------------------------------------------------------------- ui api
+
+    fun postMessage(text: String) {
+        _message.value = text
+    }
+
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    fun refreshProfiles() {
+        viewModelScope.launch {
+            _profiles.value = ProfileRepository.loadAll(store)
+            updateSelected()
+        }
+    }
+
+    fun selectProfile(id: String) {
+        _selectedId.value = id
+        updateSelected()
+        viewModelScope.launch { store.saveSelectedId(id) }
+    }
+
+    // ------------------------------------------------------------ connection
+
+    fun connect() {
+        if (_connState.value != ConnState.DISCONNECTED) return
+        if (_selectedProfile.value == null) {
+            postMessage(appContext.getString(R.string.error_no_configs))
+            return
+        }
+        _connState.value = ConnState.CONNECTING
+        AralVpnService.start(appContext, AralVpnService.ACTION_CONNECT)
+        // Connecting watchdog (15s).
+        viewModelScope.launch {
+            delay(15_000)
+            if (_connState.value == ConnState.CONNECTING) {
+                _connState.value = ConnState.DISCONNECTED
+                postMessage(appContext.getString(R.string.error_connect_timeout))
+                AralVpnService.start(appContext, AralVpnService.ACTION_DISCONNECT)
+            }
+        }
+    }
+
+    fun disconnect() {
+        if (_connState.value == ConnState.DISCONNECTED) return
+        _connState.value = ConnState.STOPPING
+        AralVpnService.start(appContext, AralVpnService.ACTION_DISCONNECT)
+    }
+
+    // ------------------------------------------------------ subscriptions
+
+    fun syncSubscriptions() {
+        if (_syncingSubs.value || _syncingSubName.value != null) return
+        viewModelScope.launch {
+            _syncingSubs.value = true
+            try {
+                val subs = _settings.value.customSubs
+                val previous = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
+                val existing = previous.filterNot { it.groupName.isBlank() }.toMutableList()
+                val updated = mutableListOf<UserSubscription>()
+                var errors = 0
+                var fetched = 0
+                for (sub in subs) {
+                    val result = SubscriptionManager.fetch(sub.name, sub.url)
+                    if (result.error == null && result.profiles.isNotEmpty()) {
+                        existing.removeAll { it.groupName == sub.name }
+                        existing += result.profiles
+                        fetched += result.profiles.size
+                        updated += sub.copy(lastSync = System.currentTimeMillis())
+                    } else {
+                        errors++
+                        updated += sub
+                    }
+                }
+                // Keep legacy ungrouped configs when at least one subscription failed,
+                // so a network error never silently deletes the user's servers.
+                if (errors > 0) {
+                    existing += previous.filter { it.groupName.isBlank() }
+                }
+                // Drop configs of subscriptions that were deleted while the sync ran.
+                val names = subs.map { it.name }.toSet()
+                store.saveProfiles(
+                    SettingsStore.KEY_SUB_PROFILES,
+                    existing.filter { it.groupName in names }
+                )
+                store.saveSubs(updated)
+                refreshProfiles()
+                postMessage(appContext.getString(R.string.subs_sync_done, fetched, errors))
+            } catch (e: Exception) {
+                postMessage(e.message ?: appContext.getString(R.string.sync_failed))
+            } finally {
+                _syncingSubs.value = false
+            }
+        }
+    }
+
+    /** Refreshes one subscription in place, keeping every other group intact. */
+    fun syncSubscription(name: String) {
+        if (_syncingSubName.value != null || _syncingSubs.value) return
+        val sub = _settings.value.customSubs.firstOrNull { it.name == name } ?: return
+        viewModelScope.launch {
+            _syncingSubName.value = name
+            try {
+                val result = SubscriptionManager.fetch(sub.name, sub.url)
+                if (result.error == null && result.profiles.isNotEmpty()) {
+                    val kept = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
+                        .filterNot { it.groupName == name }
+                    store.saveProfiles(SettingsStore.KEY_SUB_PROFILES, kept + result.profiles)
+                    store.saveSubs(
+                        _settings.value.customSubs.map {
+                            if (it.name == name) it.copy(lastSync = System.currentTimeMillis()) else it
+                        }
+                    )
+                    refreshProfiles()
+                    postMessage(appContext.getString(R.string.sync_sub_done, result.profiles.size, name))
+                } else {
+                    postMessage(
+                        result.error ?: appContext.getString(R.string.sync_sub_fail, name)
+                    )
+                }
+            } catch (e: Exception) {
+                postMessage(e.message ?: appContext.getString(R.string.sync_sub_fail, name))
+            } finally {
+                _syncingSubName.value = null
+            }
+        }
+    }
+
+    fun addSubscription(name: String, url: String) {
+        val trimmedName = name.trim()
+        val trimmedUrl = url.trim()
+        if (trimmedName.isEmpty() || !trimmedUrl.startsWith("http")) {
+            postMessage(appContext.getString(R.string.sub_invalid))
+            return
+        }
+        viewModelScope.launch {
+            val subs = _settings.value.customSubs
+                .filterNot { it.name == trimmedName } + UserSubscription(trimmedName, trimmedUrl)
+            store.saveSubs(subs)
+            postMessage(appContext.getString(R.string.saved))
+        }
+    }
+
+    fun deleteSubscription(name: String) {
+        viewModelScope.launch {
+            store.saveSubs(_settings.value.customSubs.filterNot { it.name == name })
+            store.saveProfiles(
+                SettingsStore.KEY_SUB_PROFILES,
+                store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
+                    .filterNot { it.groupName == name }
+            )
+            if (_selectedProfile.value?.groupName == name) {
+                _selectedId.value = null
+                store.saveSelectedId(null)
+            }
+            refreshProfiles()
+        }
+    }
+
+    fun updateSubscription(oldName: String, newName: String, newUrl: String) {
+        val trimmedName = newName.trim()
+        val trimmedUrl = newUrl.trim()
+        if (trimmedName.isEmpty() || !trimmedUrl.startsWith("http")) {
+            postMessage(appContext.getString(R.string.sub_invalid))
+            return
+        }
+        if (trimmedName != oldName &&
+            _settings.value.customSubs.any { it.name == trimmedName }
+        ) {
+            postMessage(appContext.getString(R.string.sub_name_exists))
+            return
+        }
+        viewModelScope.launch {
+            val subs = _settings.value.customSubs.map {
+                if (it.name == oldName) it.copy(name = trimmedName, url = trimmedUrl) else it
+            }
+            store.saveSubs(subs)
+            if (trimmedName != oldName) {
+                store.saveProfiles(
+                    SettingsStore.KEY_SUB_PROFILES,
+                    store.readProfiles(SettingsStore.KEY_SUB_PROFILES).map {
+                        if (it.groupName == oldName) it.copy(groupName = trimmedName) else it
+                    }
+                )
+            }
+            refreshProfiles()
+            postMessage(appContext.getString(R.string.saved))
+        }
+    }
+
+    fun togglePinSubscription(name: String) {
+        viewModelScope.launch {
+            store.saveSubs(
+                _settings.value.customSubs.map {
+                    if (it.name == name) it.copy(pinned = !it.pinned) else it
+                }
+            )
+        }
+    }
+
+    /** Adds a manually built config (the form in the Add sheet). */
+    fun addManualProfile(profile: ProxyProfile) {
+        viewModelScope.launch {
+            val existing = store.readProfiles(SettingsStore.KEY_MANUAL_PROFILES).toMutableList()
+            existing.add(profile)
+            store.saveProfiles(SettingsStore.KEY_MANUAL_PROFILES, existing)
+            refreshProfiles()
+            postMessage(appContext.getString(R.string.saved))
+        }
+    }
+
+    // --------------------------------------------------------- manual import
+
+    fun addManualLinks(text: String) {
+        viewModelScope.launch {
+            val existing = store.readProfiles(SettingsStore.KEY_MANUAL_PROFILES)
+                .toMutableList()
+            var added = 0
+            var failed = 0
+            text.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+                val parsed = ConfigParser.parseShareLink(line, "manual")
+                if (parsed == null) {
+                    if (!line.startsWith("#")) failed++
+                } else {
+                    existing.removeAll { it.rawLink == line }
+                    existing.add(parsed)
+                    added++
+                }
+            }
+            store.saveProfiles(SettingsStore.KEY_MANUAL_PROFILES, existing)
+            refreshProfiles()
+            postMessage(appContext.getString(R.string.manual_import_done, added, failed))
+        }
+    }
+
+    fun deleteProfile(id: String) {
+        viewModelScope.launch {
+            val profile = _profiles.value.firstOrNull { it.id == id } ?: return@launch
+            val key = if (profile.source == "manual") {
+                SettingsStore.KEY_MANUAL_PROFILES
+            } else {
+                SettingsStore.KEY_SUB_PROFILES
+            }
+            store.saveProfiles(key, store.readProfiles(key).filterNot { it.id == id })
+            if (_selectedId.value == id) {
+                _selectedId.value = null
+                store.saveSelectedId(null)
+                updateSelected()
+            }
+            refreshProfiles()
+            postMessage(appContext.getString(R.string.profile_deleted))
+        }
+    }
+
+    // ------------------------------------------------------------------ ping
+
+    /**
+     * Real ping through the node itself (v2rayNG style): the core builds a
+     * minimal config for the profile and times an HTTP request through it.
+     */
+    fun pingProfile(id: String) {
+        val profile = _profiles.value.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch {
+            _pings.value = _pings.value + (id to AralCoreManager.PING_TESTING)
+            val ms = withContext(Dispatchers.IO) {
+                AralCoreManager.measureDelay(profile, _settings.value, _settings.value.testUrl)
+            }
+            _pings.value = _pings.value + (id to ms.toInt())
+        }
+    }
+
+    fun pingAll() {
+        if (_pingAllRunning.value || _pingingSubName.value != null) return
+        viewModelScope.launch {
+            _pingAllRunning.value = true
+            try {
+                val targets = _profiles.value
+                val results = mutableMapOf<String, Int>()
+                // Small parallel batches, like v2rayNG's real-ping with concurrency.
+                targets.chunked(4).forEach { batch ->
+                    batch.forEach { p ->
+                        _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
+                    }
+                    batch.map { p ->
+                        async(Dispatchers.IO) {
+                            val ms = AralCoreManager.measureDelay(
+                                p, _settings.value, _settings.value.testUrl
+                            )
+                            p.id to ms.toInt()
+                        }
+                    }.awaitAll().forEach { (id, ms) -> results[id] = ms }
+                    _pings.value = _pings.value + results
+                }
+                _pings.value = _pings.value + results
+            } finally {
+                _pingAllRunning.value = false
+            }
+        }
+    }
+
+    /** Pings only the configs that belong to one subscription group. */
+    fun pingSubscription(name: String) {
+        if (_pingingSubName.value != null || _pingAllRunning.value) return
+        val targets = _profiles.value.filter { it.source == "sub" && it.groupName == name }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            _pingingSubName.value = name
+            try {
+                val results = mutableMapOf<String, Int>()
+                targets.chunked(4).forEach { batch ->
+                    batch.forEach { p ->
+                        _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
+                    }
+                    batch.map { p ->
+                        async(Dispatchers.IO) {
+                            val ms = AralCoreManager.measureDelay(
+                                p, _settings.value, _settings.value.testUrl
+                            )
+                            p.id to ms.toInt()
+                        }
+                    }.awaitAll().forEach { (id, ms) -> results[id] = ms }
+                    _pings.value = _pings.value + results
+                }
+                _pings.value = _pings.value + results
+            } finally {
+                _pingingSubName.value = null
+            }
+        }
+    }
+
+    /**
+     * Multi-site real-ping (user request): pings Cloudflare, Google, Gemini,
+     * YouTube, Apple, Samsung … through the selected node using the core's own
+     * HTTP timing (measureOutboundDelay), one site at a time with live updates.
+     */
+    fun pingSites() {
+        if (_sitePingRunning.value) return
+        val profile = _selectedProfile.value
+            ?: _profiles.value.firstOrNull()
+            ?: run { postMessage(appContext.getString(R.string.error_no_configs)); return }
+        viewModelScope.launch {
+            _sitePingRunning.value = true
+            val results = mutableMapOf<String, Int>()
+            AralCoreManager.PING_SITES.forEach { (name, url) ->
+                _sitePings.value = results.toMap() + (name to AralCoreManager.PING_TESTING)
+                val ms = withContext(Dispatchers.IO) {
+                    AralCoreManager.measureDelay(profile, _settings.value, url)
+                }
+                results[name] = ms.toInt()
+                _sitePings.value = results.toMap()
+            }
+            _sitePingRunning.value = false
+        }
+    }
+
+    // -------------------------------------------------------------- settings
+
+    fun saveConnectionSettings(socksPort: Int, testUrl: String, remoteDns: String) {
+        viewModelScope.launch {
+            store.saveConnectionSettings(socksPort, testUrl, remoteDns)
+            postMessage(appContext.getString(R.string.saved))
+        }
+    }
+
+    fun setAutoConnect(value: Boolean) {
+        viewModelScope.launch { store.setAutoConnect(value) }
+    }
+
+    fun setBypassLan(value: Boolean) {
+        viewModelScope.launch { store.setBypassLan(value) }
+    }
+
+    fun toggleTheme() {
+        viewModelScope.launch { store.setDarkTheme(!_settings.value.darkTheme) }
+    }
+
+    // ----------------------------------------------------------------- misc
+
+    private fun updateSelected() {
+        _selectedProfile.value =
+            _profiles.value.firstOrNull { it.id == _selectedId.value }
+                ?: _profiles.value.firstOrNull()
+    }
+}
