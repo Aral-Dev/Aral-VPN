@@ -86,14 +86,6 @@ fun ConnectionGraphCard(
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    text = "↓ " + formatBytes(download),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        textDirection = TextDirection.Ltr
-                    ),
-                    color = primary
-                )
             }
             Spacer(Modifier.height(8.dp))
 

@@ -45,7 +45,7 @@ import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -783,7 +783,7 @@ private fun GroupSection(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Filled.Sort,
+                                        Icons.AutoMirrored.Filled.Sort,
                                         null,
                                         tint = if (sortByPing) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant

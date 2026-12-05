@@ -64,6 +64,7 @@ import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.components.ConnectButton
+import com.aral.vpn.ui.components.ConnectedBackdrop
 import com.aral.vpn.ui.components.ConnectionGraphCard
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.StatusChip
@@ -125,8 +126,10 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
 
     val quickList: List<ProxyProfile> = profiles
 
+    Box(modifier = modifier.fillMaxSize()) {
+    ConnectedBackdrop(visible = connState == ConnState.CONNECTED)
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -258,6 +261,7 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
     }
 }
 

@@ -1,5 +1,11 @@
 # تغییرات ARAL VPN
 
+## 2.7.1 — versionCode 13
+
+- Home screen: while connected, a 3D backdrop now sits behind the controls, with a glowing perspective grid floor and a slowly rotating wireframe globe. It fades in on connect and out on disconnect.
+- Connection graph: removed the duplicate download value from the card header (the legend already shows it).
+- Configs: the sort toggle uses the mirrored icon so it flips correctly in right-to-left layouts.
+
 ## 2.7.0
 
 - Visual overhaul: raised 3D surfaces for the traffic panel, server cards and connect button, with depth and press feedback.
