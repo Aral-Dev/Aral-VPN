@@ -1,5 +1,10 @@
 # تغییرات ARAL VPN
 
+## 2.7.0
+
+- Visual overhaul: raised 3D surfaces for the traffic panel, server cards and connect button, with depth and press feedback.
+- Version bumped to 2.7.0 (versionCode 12).
+
 ## 2.6.0 — versionCode 11
 
 ### تغییرات ساختاری

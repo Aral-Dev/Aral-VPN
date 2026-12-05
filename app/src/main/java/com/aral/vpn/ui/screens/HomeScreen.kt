@@ -264,10 +264,10 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
 /** Big, readable download / upload / ping counters. */
 @Composable
 private fun TrafficCard(download: String, upload: String, ping: String) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    com.aral.vpn.ui.components.DepthSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        elevation = 16.dp
     ) {
         Row(
             modifier = Modifier

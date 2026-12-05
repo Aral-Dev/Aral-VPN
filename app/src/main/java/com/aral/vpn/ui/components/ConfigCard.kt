@@ -101,21 +101,13 @@ fun ConfigCard(
     /** Country flag emoji of the server, once its IP has been resolved. */
     flag: String? = null
 ) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant
-            else MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (selected) PingGreen.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outline
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    DepthSurface(
+        shape = RoundedCornerShape(18.dp),
+        elevation = if (selected) 14.dp else 8.dp,
+        accent = if (selected) PingGreen else MaterialTheme.colorScheme.primary,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Row(
             modifier = Modifier

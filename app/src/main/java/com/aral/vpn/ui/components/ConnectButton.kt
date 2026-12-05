@@ -193,7 +193,7 @@ fun ConnectButton(state: ConnState, seconds: Long, onClick: () -> Unit) {
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.5.dp, ringColor.copy(alpha = 0.85f)),
-            shadowElevation = 14.dp,
+            shadowElevation = 22.dp,
             modifier = Modifier
                 .size(156.dp)
                 .clip(CircleShape)
