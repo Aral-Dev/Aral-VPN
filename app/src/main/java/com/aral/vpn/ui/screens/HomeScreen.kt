@@ -45,9 +45,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +71,7 @@ import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectedBackdrop
+import com.aral.vpn.ui.components.connectionSpeedFactor
 import com.aral.vpn.ui.components.ConnectionGraphCard
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.StatusChip
@@ -126,8 +133,21 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
 
     val quickList: List<ProxyProfile> = profiles
 
-    Box(modifier = modifier.fillMaxSize()) {
-    ConnectedBackdrop(visible = connState == ConnState.CONNECTED)
+    // Window positions of the backdrop root and the connect button, used to centre the globe on it.
+    var rootInWindow by remember { mutableStateOf(Offset.Zero) }
+    var buttonCenterInWindow by remember { mutableStateOf<Offset?>(null) }
+    val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootInWindow = it.positionInWindow() }
+    ) {
+    ConnectedBackdrop(
+        visible = connState == ConnState.CONNECTED,
+        globeCenter = globeCenter,
+        speedFactor = connectionSpeedFactor(selectedProfile?.let { pings[it.id] })
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
@@ -166,7 +186,15 @@ fun HomeScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
         // Connection hero
         item {
             Box(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        val origin = coords.positionInWindow()
+                        buttonCenterInWindow = origin + Offset(
+                            coords.size.width / 2f,
+                            coords.size.height / 2f
+                        )
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
