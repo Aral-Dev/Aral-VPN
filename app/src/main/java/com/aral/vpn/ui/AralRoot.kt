@@ -8,8 +8,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -41,7 +41,7 @@ import com.aral.vpn.R
 import com.aral.vpn.ui.screens.ConfigsScreen
 import com.aral.vpn.ui.screens.HomeScreen
 import com.aral.vpn.ui.screens.SettingsScreen
-import com.aral.vpn.ui.screens.SubscriptionsScreen
+import com.aral.vpn.ui.screens.UsageScreen
 import com.aral.vpn.ui.theme.AralTheme
 import com.aral.vpn.viewmodel.AralViewModel
 
@@ -89,7 +89,7 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
                 when (tab) {
                     0 -> HomeScreen(viewModel, modifier)
                     1 -> ConfigsScreen(viewModel, modifier)
-                    2 -> SubscriptionsScreen(viewModel, modifier)
+                    2 -> UsageScreen(viewModel, modifier)
                     else -> SettingsScreen(viewModel, modifier)
                 }
             }
@@ -104,7 +104,7 @@ private fun AralBottomBar(selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(
         TabItem(stringResource(R.string.tab_home), Icons.Filled.Home),
         TabItem(stringResource(R.string.tab_servers), Icons.Filled.Dns),
-        TabItem(stringResource(R.string.tab_subs), Icons.Filled.CloudSync),
+        TabItem(stringResource(R.string.tab_usage), Icons.Filled.Insights),
         TabItem(stringResource(R.string.tab_settings), Icons.Filled.Settings)
     )
     NavigationBar(

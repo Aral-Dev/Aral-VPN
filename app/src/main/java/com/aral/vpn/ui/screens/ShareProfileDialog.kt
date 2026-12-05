@@ -2,7 +2,6 @@ package com.aral.vpn.ui.screens
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -27,8 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.aral.vpn.R
 import com.aral.vpn.core.ConfigParser
 import com.aral.vpn.core.ProxyProfile
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
+import com.aral.vpn.ui.components.rememberQrBitmap
 
 /**
  * Shows a config as a scannable QR code plus its share link, so a server can be
@@ -39,7 +37,7 @@ fun ShareProfileDialog(profile: ProxyProfile, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val link = remember(profile.id) { ConfigParser.toShareLink(profile) }
-    val qr = remember(link) { link?.let { runCatching { generateQr(it) }.getOrNull() } }
+    val qr = rememberQrBitmap(link)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -107,24 +105,5 @@ private fun shareLink(context: Context, name: String, link: String) {
             Intent.createChooser(send, context.getString(R.string.share))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-    }
-}
-
-/** Renders [text] as a square QR bitmap (pure zxing core, no network). */
-private fun generateQr(text: String, size: Int = 560): Bitmap {
-    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
-    val pixels = IntArray(size * size)
-    for (y in 0 until size) {
-        val row = y * size
-        for (x in 0 until size) {
-            pixels[row + x] = if (matrix.get(x, y)) {
-                android.graphics.Color.BLACK
-            } else {
-                android.graphics.Color.WHITE
-            }
-        }
-    }
-    return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
-        setPixels(pixels, 0, size, 0, 0, size, size)
     }
 }

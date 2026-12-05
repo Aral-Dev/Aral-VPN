@@ -17,6 +17,8 @@ import com.aral.vpn.core.SettingsStore
 import com.aral.vpn.core.SubSyncResult
 import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.core.AralCoreManager
+import com.aral.vpn.core.DailyUsage
+import com.aral.vpn.core.GeoIp
 import com.aral.vpn.core.UserSubscription
 import com.aral.vpn.service.AralVpnService
 import kotlinx.coroutines.delay
@@ -106,6 +108,18 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private val _syncingPublic = MutableStateFlow(false)
     val syncingPublic: StateFlow<Boolean> = _syncingPublic.asStateFlow()
 
+    /** Traffic history shown by the usage tab (oldest first). */
+    private val _usage = MutableStateFlow<List<DailyUsage>>(emptyList())
+    val usage: StateFlow<List<DailyUsage>> = _usage.asStateFlow()
+
+    /** Config server address → ISO country code, resolved in the background. */
+    private val _countryCodes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val countryCodes: StateFlow<Map<String, String>> = _countryCodes.asStateFlow()
+
+    /** Groups whose configs are ordered by ping after a test. */
+    private val _sortedGroups = MutableStateFlow<Set<String>>(emptySet())
+    val sortedGroups: StateFlow<Set<String>> = _sortedGroups.asStateFlow()
+
     /** Tested / total configs of the running delay test (0/0 when idle). */
     private val _pingProgress = MutableStateFlow(0 to 0)
     val pingProgress: StateFlow<Pair<Int, Int>> = _pingProgress.asStateFlow()
@@ -135,6 +149,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private var pingJob: Job? = null
     private var fastestJob: Job? = null
     private var sitePingJob: Job? = null
+    private var geoJob: Job? = null
+    private val geoAttempted = mutableSetOf<String>()
 
     // -------------------------------------------------------- service events
 
@@ -156,6 +172,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     _upSpeed.value = 0
                     _downSpeed.value = 0
                     _speedHistory.value = emptyList()
+                    // The service flushes the last bytes on disconnect.
+                    refreshUsage()
                 }
                 null -> Unit
                 ConnState.STOPPING -> _connState.value = ConnState.STOPPING
@@ -207,6 +225,18 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (!hasPublic) syncPublicSub(silent = true)
         }
+        viewModelScope.launch {
+            _countryCodes.value = store.readGeoCache()
+            resolveCountryFlags(_profiles.value)
+        }
+        viewModelScope.launch { _usage.value = store.readUsage() }
+        // While connected the service writes traffic every 15 s; follow along.
+        viewModelScope.launch {
+            while (true) {
+                delay(15_000)
+                if (_connState.value == ConnState.CONNECTED) refreshUsage()
+            }
+        }
     }
 
     override fun onCleared() {
@@ -228,6 +258,54 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _profiles.value = ProfileRepository.loadAll(store)
             updateSelected()
+            resolveCountryFlags(_profiles.value)
+        }
+    }
+
+    // ------------------------------------------------------- usage / flags
+
+    /** Reloads the per-day traffic log (called by the usage tab). */
+    fun refreshUsage() {
+        viewModelScope.launch { _usage.value = store.readUsage() }
+    }
+
+    /**
+     * Resolves the country of every config server once and caches the result.
+     * Runs a few lookups at a time so a 200-config subscription does not flood
+     * the phone or the geolocation API; failures are simply retried later.
+     */
+    private fun resolveCountryFlags(profiles: List<ProxyProfile>) {
+        val cached = _countryCodes.value
+        val missing = profiles
+            .map { it.address }
+            .distinct()
+            .filter { it.isNotBlank() && it !in cached && geoAttempted.add(it) }
+        if (missing.isEmpty()) return
+        if (geoJob?.isActive == true) {
+            missing.forEach { geoAttempted.remove(it) }
+            return
+        }
+        geoJob = viewModelScope.launch {
+            missing.chunked(4).forEach { batch ->
+                val found = coroutineScope {
+                    batch.map { address ->
+                        async(Dispatchers.IO) { address to GeoIp.lookup(address) }
+                    }.awaitAll()
+                }.mapNotNull { (address, country) -> country?.let { address to it.code } }
+                if (found.isNotEmpty()) {
+                    _countryCodes.value = _countryCodes.value + found.toMap()
+                    store.saveGeoCache(_countryCodes.value)
+                }
+            }
+        }
+    }
+
+    /** Enables/disables ping ordering for one group (keyed by group name). */
+    fun toggleGroupSort(groupKey: String) {
+        _sortedGroups.value = if (groupKey in _sortedGroups.value) {
+            _sortedGroups.value - groupKey
+        } else {
+            _sortedGroups.value + groupKey
         }
     }
 
@@ -560,6 +638,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             _pingAllRunning.value = true
             try {
                 testInWaves(_profiles.value)
+                // Sort every group by its fresh results once the test is over.
+                _sortedGroups.value = _sortedGroups.value + _profiles.value
+                    .map { if (it.source == "manual") "manual" else it.groupName }
+                    .filter { it.isNotBlank() }
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -640,6 +722,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             _pingingSubName.value = name
             try {
                 testInWaves(targets)
+                // The user asked for the list to tidy itself after a test.
+                _sortedGroups.value = _sortedGroups.value + name
             } catch (e: CancellationException) {
                 throw e
             } finally {

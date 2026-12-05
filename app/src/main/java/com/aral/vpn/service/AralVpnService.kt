@@ -55,6 +55,15 @@ class AralVpnService : VpnService() {
     private var profileName = ""
     private var notificationShown = false
 
+    // Daily traffic log: the core reports cumulative counters, so the service
+    // keeps the last value and records only the difference every 15 seconds.
+    private val store: SettingsStore by lazy { SettingsStore(applicationContext) }
+    private var lastCoreUp = 0L
+    private var lastCoreDown = 0L
+    private var pendingUp = 0L
+    private var pendingDown = 0L
+    private var lastUsageFlush = 0L
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> scope.launch { stopAllService() }
@@ -71,7 +80,6 @@ class AralVpnService : VpnService() {
             return
         }
 
-        val store = SettingsStore(applicationContext)
         val settings: AppSettings = store.settings.first()
         val selectedId = store.readSelectedId()
         val profiles = ProfileRepository.loadAll(store)
@@ -117,6 +125,11 @@ class AralVpnService : VpnService() {
         totalUp = 0
         totalDown = 0
         profileName = profile.name
+        lastCoreUp = 0
+        lastCoreDown = 0
+        pendingUp = 0
+        pendingDown = 0
+        lastUsageFlush = System.currentTimeMillis()
 
         startForeground(NOTIFICATION_ID, buildNotification(0, 0, 0))
         notificationShown = true
@@ -134,19 +147,46 @@ class AralVpnService : VpnService() {
     /** v2rayNG notification speed update comes from the core's own counters. */
     private fun tick() {
         val (up, down) = AralCoreManager.queryTraffic()
-        totalUp += up
-        totalDown += down
+        // `up`/`down` are cumulative, while the notification needs a rate.
+        val deltaUp = if (up >= lastCoreUp) up - lastCoreUp else up
+        val deltaDown = if (down >= lastCoreDown) down - lastCoreDown else down
+        lastCoreUp = up
+        lastCoreDown = down
+        totalUp += deltaUp
+        totalDown += deltaDown
+        pendingUp += deltaUp
+        pendingDown += deltaDown
+        flushUsageIfDue()
         val seconds = (System.currentTimeMillis() - startedAt) / 1000
         // Updating an existing notification never needs another
         // startForeground(), so the FGS binding is not re-created every second.
         if (notificationShown) {
             getSystemService(android.app.NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, buildNotification(seconds, up, down))
+                .notify(NOTIFICATION_ID, buildNotification(seconds, deltaUp, deltaDown))
         } else {
-            startForeground(NOTIFICATION_ID, buildNotification(seconds, up, down))
+            startForeground(NOTIFICATION_ID, buildNotification(seconds, deltaUp, deltaDown))
             notificationShown = true
         }
-        broadcastState(ConnState.CONNECTED, seconds, up, down)
+        broadcastState(ConnState.CONNECTED, seconds, deltaUp, deltaDown)
+    }
+
+    /**
+     * Persists the accumulated daily usage. Called from the 1s ticker, so it
+     * only writes every 15 seconds instead of hammering DataStore.
+     */
+    private fun flushUsageIfDue(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastUsageFlush < 15_000L) return
+        if (pendingUp <= 0L && pendingDown <= 0L) {
+            lastUsageFlush = now
+            return
+        }
+        val up = pendingUp
+        val down = pendingDown
+        pendingUp = 0
+        pendingDown = 0
+        lastUsageFlush = now
+        scope.launch { runCatching { store.addTraffic(up, down) } }
     }
 
     // --------------------------------------------------------------- TUN
@@ -202,6 +242,7 @@ class AralVpnService : VpnService() {
     private suspend fun stopAllService() {
         ticker?.cancel()
         ticker = null
+        flushUsageIfDue(force = true)
         AralCoreManager.stopCoreLoop()
         try { tun?.close() } catch (_: Exception) { }
         tun = null

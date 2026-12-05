@@ -97,7 +97,9 @@ fun ConfigCard(
     onSelect: () -> Unit,
     onPing: () -> Unit,
     onDelete: (() -> Unit)?,
-    onShare: (() -> Unit)? = null
+    onShare: (() -> Unit)? = null,
+    /** Country flag emoji of the server, once its IP has been resolved. */
+    flag: String? = null
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -132,7 +134,11 @@ fun ConfigCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${protocolBadge(profile.protocol)} • ${profile.address}",
+                    text = buildString {
+                        if (!flag.isNullOrBlank()) append("$flag  ")
+                        append(protocolBadge(profile.protocol))
+                        append(" • ${profile.address}")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

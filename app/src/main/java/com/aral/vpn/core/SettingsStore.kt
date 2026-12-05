@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 
 data class AppSettings(
     val customSubs: List<UserSubscription> = emptyList(),
@@ -58,6 +59,12 @@ class SettingsStore(private val context: Context) {
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
+
+        /** Per-day tunnel traffic: {"2026-12-05":{"up":1,"down":2}, …}. */
+        val KEY_USAGE_DAYS = stringPreferencesKey("usage_days")
+
+        /** Config server address → ISO country code, so flags load instantly. */
+        val KEY_GEO_CACHE = stringPreferencesKey("geo_cache")
     }
 
     val settings: Flow<AppSettings> = context.aralDataStore.data.map { p ->
@@ -166,6 +173,77 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun readSelectedId(): String? = context.aralDataStore.data.first()[KEY_SELECTED_ID]
+
+    // ------------------------------------------------------------ traffic log
+
+    /**
+     * Adds the bytes moved during one flush window to today's entry. Done in a
+     * single [edit] so a flush can never overwrite a concurrent one, and old
+     * days are trimmed to keep the prefs small.
+     */
+    suspend fun addTraffic(up: Long, down: Long) {
+        if (up <= 0L && down <= 0L) return
+        val today = UsageStats.dayKey(LocalDate.now())
+        context.aralDataStore.edit { prefs ->
+            val map = parseUsage(prefs[KEY_USAGE_DAYS] ?: "{}").toMutableMap()
+            val current = map[today] ?: (0L to 0L)
+            map[today] = (current.first + up) to (current.second + down)
+            if (map.size > UsageStats.MAX_DAYS) {
+                map.keys.sorted().drop(map.size - UsageStats.MAX_DAYS).forEach { map.remove(it) }
+            }
+            prefs[KEY_USAGE_DAYS] = usageToJson(map)
+        }
+    }
+
+    /** Full traffic history, oldest first. */
+    suspend fun readUsage(): List<DailyUsage> = try {
+        val raw = context.aralDataStore.data.first()[KEY_USAGE_DAYS] ?: "{}"
+        parseUsage(raw).mapNotNull { (key, value) ->
+            UsageStats.parseKey(key)?.let { DailyUsage(it, value.first, value.second) }
+        }.sortedBy { it.date }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun parseUsage(json: String): Map<String, Pair<Long, Long>> = try {
+        val obj = JSONObject(json)
+        obj.keys().asSequence().associateWith { key ->
+            val entry = obj.optJSONObject(key)
+            if (entry != null) {
+                entry.optLong("up", 0L) to entry.optLong("down", 0L)
+            } else {
+                val arr = obj.optJSONArray(key)
+                (arr?.optLong(0, 0L) ?: 0L) to (arr?.optLong(1, 0L) ?: 0L)
+            }
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    private fun usageToJson(map: Map<String, Pair<Long, Long>>): String =
+        JSONObject().apply {
+            map.forEach { (key, value) ->
+                put(key, JSONObject().put("up", value.first).put("down", value.second))
+            }
+        }.toString()
+
+    // -------------------------------------------------------------- geo cache
+
+    suspend fun readGeoCache(): Map<String, String> = try {
+        val raw = context.aralDataStore.data.first()[KEY_GEO_CACHE] ?: "{}"
+        val obj = JSONObject(raw)
+        obj.keys().asSequence().associateWith { obj.optString(it) }
+            .filterValues { it.length == 2 }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    suspend fun saveGeoCache(cache: Map<String, String>) {
+        val json = JSONObject().apply {
+            cache.forEach { (address, code) -> put(address, code) }
+        }.toString()
+        context.aralDataStore.edit { it[KEY_GEO_CACHE] = json }
+    }
 
     // ---------------------------------------------------------------- utils
 

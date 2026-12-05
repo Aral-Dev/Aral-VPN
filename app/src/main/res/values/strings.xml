@@ -5,7 +5,7 @@
     <!-- Tabs -->
     <string name="tab_home">خانه</string>
     <string name="tab_servers">کانفیگ‌ها</string>
-    <string name="tab_subs">اشتراک</string>
+    <string name="tab_usage">مصرف</string>
     <string name="tab_settings">تنظیمات</string>
 
     <!-- Connection status -->
@@ -164,4 +164,24 @@
     <string name="ping_progress">%1$d از %2$d</string>
     <string name="connection_graph">وضعیت اتصال</string>
     <string name="graph_idle">پس از اتصال، نمودار زنده</string>
+
+    <!-- v2.6.0 -->
+    <string name="sub_qr">نمایش QR ساب</string>
+    <string name="delete_sub_title">حذف سابسکریپشن</string>
+    <string name="delete_sub_body">«%1$s» و همهٔ کانفیگ‌های آن حذف شود؟</string>
+    <string name="sort_by_ping">مرتب‌سازی بر اساس پینگ</string>
+    <string name="sorted_by_ping">مرتب‌شده بر اساس پینگ</string>
+    <string name="usage_title">مصرف داده</string>
+    <string name="usage_period">مصرف این دوره</string>
+    <string name="usage_legend_down">دانلود %1$s</string>
+    <string name="usage_legend_up">آپلود %1$s</string>
+    <string name="usage_range_day">روزانه</string>
+    <string name="usage_range_week">هفتگی</string>
+    <string name="usage_range_month">ماهانه</string>
+    <string name="usage_today">امروز</string>
+    <string name="usage_this_week">این هفته</string>
+    <string name="usage_this_month">این ماه</string>
+    <string name="usage_total">کل مصرف</string>
+    <string name="usage_empty">هنوز ترافیکی ثبت نشده است</string>
+    <string name="usage_hint">مصرف فقط زمانی شمرده می‌شود که اتصال VPN از ARAL برقرار باشد.</string>
 </resources>

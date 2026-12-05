@@ -5,7 +5,7 @@
     <!-- Tabs -->
     <string name="tab_home">Home</string>
     <string name="tab_servers">Configs</string>
-    <string name="tab_subs">Subs</string>
+    <string name="tab_usage">Usage</string>
     <string name="tab_settings">Settings</string>
 
     <!-- Connection status -->
@@ -164,4 +164,24 @@
     <string name="ping_progress">%1$d of %2$d</string>
     <string name="connection_graph">Connection</string>
     <string name="graph_idle">Live graph appears once connected</string>
+
+    <!-- v2.6.0 -->
+    <string name="sub_qr">Show subscription QR</string>
+    <string name="delete_sub_title">Delete subscription</string>
+    <string name="delete_sub_body">Delete “%1$s” and all of its configs?</string>
+    <string name="sort_by_ping">Sort by ping</string>
+    <string name="sorted_by_ping">Sorted by ping</string>
+    <string name="usage_title">Data usage</string>
+    <string name="usage_period">Used in this period</string>
+    <string name="usage_legend_down">Download %1$s</string>
+    <string name="usage_legend_up">Upload %1$s</string>
+    <string name="usage_range_day">Daily</string>
+    <string name="usage_range_week">Weekly</string>
+    <string name="usage_range_month">Monthly</string>
+    <string name="usage_today">Today</string>
+    <string name="usage_this_week">This week</string>
+    <string name="usage_this_month">This month</string>
+    <string name="usage_total">All time</string>
+    <string name="usage_empty">No traffic recorded yet</string>
+    <string name="usage_hint">Traffic is only counted while the ARAL VPN tunnel is connected on this device.</string>
 </resources>
