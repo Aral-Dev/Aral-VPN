@@ -20,6 +20,8 @@ import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.DailyUsage
 import com.aral.vpn.core.GeoIp
 import com.aral.vpn.core.UserSubscription
+import com.aral.vpn.fox.FoxManager
+import com.aral.vpn.fox.FoxState
 import com.aral.vpn.service.AralVpnService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +83,9 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _selectedProfile = MutableStateFlow<ProxyProfile?>(null)
     val selectedProfileFlow: StateFlow<ProxyProfile?> = _selectedProfile.asStateFlow()
+
+    /** Synthetic profile for connecting through the bundled Fox (Firefox VPN) core. */
+    private val _foxProfile = MutableStateFlow<ProxyProfile?>(buildFoxProfile(FoxManager.state.value))
 
     private val _connState = MutableStateFlow(ConnState.DISCONNECTED)
     val connState: StateFlow<ConnState> = _connState.asStateFlow()
@@ -230,6 +235,13 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             resolveCountryFlags(_profiles.value)
         }
         viewModelScope.launch { _usage.value = store.readUsage() }
+        // Keep the Fox connection profile in sync with the Fox core state.
+        viewModelScope.launch {
+            FoxManager.state.collect { st ->
+                _foxProfile.value = buildFoxProfile(st)
+                if (_selectedId.value == FoxManager.FOX_ID) updateSelected()
+            }
+        }
         // While connected the service writes traffic every 15 s; follow along.
         viewModelScope.launch {
             while (true) {
@@ -325,9 +337,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         }
         _connState.value = ConnState.CONNECTING
         AralVpnService.start(appContext, AralVpnService.ACTION_CONNECT)
-        // Connecting watchdog (15s).
+        // Connecting watchdog (15s; Fox may need longer to wake Mozilla).
+        val connectTimeout = if (_selectedProfile.value?.protocol == "fox") 60_000L else 15_000L
         viewModelScope.launch {
-            delay(15_000)
+            delay(connectTimeout)
             if (_connState.value == ConnState.CONNECTING) {
                 _connState.value = ConnState.DISCONNECTED
                 postMessage(appContext.getString(R.string.error_connect_timeout))
@@ -839,8 +852,22 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     // ----------------------------------------------------------------- misc
 
     private fun updateSelected() {
-        _selectedProfile.value =
-            _profiles.value.firstOrNull { it.id == _selectedId.value }
+        _selectedProfile.value = when {
+            _selectedId.value == FoxManager.FOX_ID -> _foxProfile.value
+            else -> _profiles.value.firstOrNull { it.id == _selectedId.value }
                 ?: _profiles.value.firstOrNull()
+        }
     }
+
+    private fun buildFoxProfile(st: FoxState): ProxyProfile = ProxyProfile(
+        id = FoxManager.FOX_ID,
+        name = "Fox" + st.locationName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty(),
+        protocol = "fox",
+        address = st.socksHost,
+        port = st.socksPort,
+        uuid = st.socksUser,
+        password = st.socksPass,
+        source = "fox",
+        groupName = "Fox"
+    )
 }

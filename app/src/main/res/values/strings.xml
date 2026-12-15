@@ -184,4 +184,34 @@
     <string name="usage_total">کل مصرف</string>
     <string name="usage_empty">هنوز ترافیکی ثبت نشده است</string>
     <string name="usage_hint">مصرف فقط زمانی شمرده می‌شود که اتصال VPN از ARAL برقرار باشد.</string>
+
+    <!-- v2.7.3 Fox (Firefox VPN) -->
+    <string name="fox_title">Fox</string>
+    <string name="fox_starting">در حال آماده‌سازی Fox…</string>
+    <string name="fox_not_running">Fox آماده نیست؛ برای شروع دوباره بزنید.</string>
+    <string name="fox_signed_out">برای استفاده، حساب فایرفاکس را وارد کنید</string>
+    <string name="fox_recommended">پیشنهادی</string>
+    <string name="fox_use_title">اتصال با سرورهای Fox (موزیلا)</string>
+    <string name="fox_use_hint">برای اتصال از طریق Fox این گزینه را انتخاب کنید، سپس در خانه دکمه اتصال را بزنید.</string>
+    <string name="fox_selected">Fox به‌عنوان اتصال فعال انتخاب شد</string>
+    <string name="fox_select">انتخاب Fox</string>
+    <string name="fox_sign_in">ورود حساب فایرفاکس</string>
+    <string name="fox_add_account">افزودن حساب</string>
+    <string name="fox_panel">پنل Fox</string>
+    <string name="fox_panel_title">پنل Fox</string>
+    <string name="fox_retry">تلاش دوباره</string>
+    <string name="fox_servers_title">سرورهای Fox — %1$d لوکیشن</string>
+    <string name="fox_email">ایمیل حساب فایرفاکس</string>
+    <string name="fox_password">رمز عبور</string>
+    <string name="fox_login">ورود</string>
+    <string name="fox_cancel">انصراف</string>
+    <string name="fox_confirm">تأیید</string>
+    <string name="fox_close">بستن</string>
+    <string name="fox_signin_done">حساب فایرفاکس اضافه شد.</string>
+    <string name="fox_signin_answer">کد یا پاسخ را وارد کنید</string>
+    <string name="fox_signin_working">در حال ورود…</string>
+    <string name="fox_account_active">فعال</string>
+    <string name="fox_no_account">ابتدا یک حساب فایرفاکس در بخش Fox وارد کنید.</string>
+    <string name="fox_delete_account">حذف حساب</string>
+    <string name="fox_failed">اتصال Fox ناموفق بود</string>
 </resources>

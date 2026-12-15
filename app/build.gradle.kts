@@ -1,3 +1,4 @@
+import java.io.File
 import java.net.URI
 
 plugins {
@@ -13,8 +14,8 @@ android {
         applicationId = "com.aral.vpn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.7.2"
+        versionCode = 15
+        versionName = "2.7.3"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -91,6 +92,50 @@ android {
 // ---------------------------------------------------------------------------
 val libV2RayVersion = "v26.12.2"
 val libV2RayAar = layout.projectDirectory.file("libs/libv2ray.aar").asFile
+
+// ---------------------------------------------------------------------------
+// Fox core (Arman VPN / Firefox VPN, GPL-3.0). Two static Go binaries from the
+// project's release, bundled as libfoxcore.so in jniLibs. Like libv2ray.aar
+// they are fetched once into app/libs/ at configuration time (app/libs is in
+// .gitignore); the download is skipped when the files are already there.
+// ---------------------------------------------------------------------------
+val foxCoreVersion = "v1.0.24"
+for ((abi, asset) in listOf(
+    "arm64-v8a" to "arman-vpn-core-linux-arm64.tar.gz",
+    "x86_64" to "arman-vpn-core-linux-amd64.tar.gz"
+)) {
+    val out = layout.projectDirectory.file("libs/$abi/libfoxcore.so").asFile
+    if (out.exists() && out.length() > 1_000_000L) continue
+    out.parentFile?.mkdirs()
+    val url = "https://github.com/armanlife/arman-vpn-client/releases/download/$foxCoreVersion/$asset"
+    logger.lifecycle("ARAL: downloading Fox core $asset")
+    try {
+        val gz = File(out.parentFile, "fox-core.tgz")
+        URI(url).toURL().openStream().use { input ->
+            gz.outputStream().use { output -> input.copyTo(output) }
+        }
+        val stage = File(out.parentFile, "fox-core-stage")
+        stage.deleteRecursively()
+        copy {
+            from(tarTree(gz)) { include("**/arman-vpn-core") }
+            into(stage)
+        }
+        val found = stage.walkTopDown().firstOrNull { it.isFile && it.name == "arman-vpn-core" }
+        if (found != null) found.copyTo(out, overwrite = true)
+        stage.deleteRecursively()
+        gz.delete()
+        if (out.length() < 1_000_000L) {
+            out.delete()
+            throw GradleException("Fox core binary was not found in $url")
+        }
+    } catch (e: Exception) {
+        throw GradleException(
+            "Could not download $url\n" +
+                "Download it manually and save it as ${out.path}.",
+            e
+        )
+    }
+}
 
 dependencies {
     if (!libV2RayAar.exists() || libV2RayAar.length() < 1_000_000L) {

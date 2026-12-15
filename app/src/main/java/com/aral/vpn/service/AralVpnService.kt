@@ -18,6 +18,7 @@ import com.aral.vpn.core.ProfileRepository
 import com.aral.vpn.core.SettingsStore
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatDuration
+import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.viewmodel.ConnState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class AralVpnService : VpnService() {
     private var totalDown = 0L
     private var profileName = ""
     private var notificationShown = false
+    /** The current connection uses the Fox core (stop it on disconnect). */
+    private var usingFox = false
 
     // Daily traffic log: the core reports cumulative counters, so the service
     // keeps the last value and records only the difference every 15 seconds.
@@ -83,8 +86,49 @@ class AralVpnService : VpnService() {
         val settings: AppSettings = store.settings.first()
         val selectedId = store.readSelectedId()
         val profiles = ProfileRepository.loadAll(store)
-        val profile: ProxyProfile? =
-            profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
+
+        // VPN permission may have been revoked since the last grant.
+        if (prepare(this) != null) {
+            fail(getString(R.string.vpn_permission_denied))
+            return
+        }
+
+        broadcastState(ConnState.CONNECTING)
+        // The FGS must show its notification quickly; Fox may take a while to
+        // wake Mozilla before the Xray core starts.
+        startForeground(NOTIFICATION_ID, buildNotification(0, 0, 0))
+        notificationShown = true
+
+        val profile: ProxyProfile?
+        if (selectedId == FoxManager.FOX_ID) {
+            val endpoint = runCatching {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    FoxManager.prepareForConnect(applicationContext)
+                }
+            }.getOrElse { e ->
+                val msg = e.message
+                fail(
+                    if (msg == "NO_ACCOUNT") getString(R.string.fox_no_account)
+                    else getString(R.string.fox_failed) + (msg?.let { ": $it" } ?: "")
+                )
+                return
+            }
+            usingFox = true
+            profile = ProxyProfile(
+                id = FoxManager.FOX_ID,
+                name = "Fox" + endpoint.locationName.takeIf { it.isNotBlank() }
+                    ?.let { " • $it" }.orEmpty(),
+                protocol = "fox",
+                address = endpoint.host,
+                port = endpoint.port,
+                uuid = endpoint.user,
+                password = endpoint.pass,
+                source = "fox",
+                groupName = "Fox"
+            )
+        } else {
+            profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
+        }
 
         if (profile == null) {
             fail(getString(R.string.error_no_configs))
@@ -95,13 +139,6 @@ class AralVpnService : VpnService() {
             return
         }
 
-        // VPN permission may have been revoked since the last grant.
-        if (prepare(this) != null) {
-            fail(getString(R.string.vpn_permission_denied))
-            return
-        }
-
-        broadcastState(ConnState.CONNECTING)
         AralCoreManager.initEnv(applicationContext)
 
         val vpn = establishTun(settings)
@@ -244,6 +281,10 @@ class AralVpnService : VpnService() {
         ticker = null
         flushUsageIfDue(force = true)
         AralCoreManager.stopCoreLoop()
+        if (usingFox) {
+            usingFox = false
+            kotlinx.coroutines.withContext(Dispatchers.IO) { FoxManager.stop() }
+        }
         try { tun?.close() } catch (_: Exception) { }
         tun = null
         notificationShown = false

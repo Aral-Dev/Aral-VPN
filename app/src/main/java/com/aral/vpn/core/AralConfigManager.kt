@@ -54,7 +54,7 @@ object AralConfigManager {
     )
 
     fun isProtocolSupported(profile: ProxyProfile): Boolean =
-        profile.protocol.lowercase() in setOf("vless", "vmess", "trojan", "ss", "socks", "http")
+        profile.protocol.lowercase() in setOf("vless", "vmess", "trojan", "ss", "socks", "http", "fox")
 
     // ------------------------------------------------------------------ full
 
@@ -62,7 +62,7 @@ object AralConfigManager {
     fun buildVpnConfig(profile: ProxyProfile, settings: AppSettings): String {
         val root = baseTemplate()
         configureInbounds(root, withTun = true, socksPort = settings.socksPort)
-        configureDnsAndRouting(root, settings)
+        configureDnsAndRouting(root, settings, profile)
         root.put("outbounds", buildOutbounds(profile))
         return root.toString()
     }
@@ -167,15 +167,27 @@ object AralConfigManager {
         root.put("inbounds", inbounds)
     }
 
-    private fun configureDnsAndRouting(root: JSONObject, settings: AppSettings) {
+    private fun configureDnsAndRouting(
+        root: JSONObject,
+        settings: AppSettings,
+        profile: ProxyProfile
+    ) {
         // DNS — remote resolver, queries ride the proxy (inboundTag dns-module).
         val hosts = JSONObject()
         DNS_HOST_FIXES.forEach { (domain, ips) ->
             hosts.put(domain, JSONArray().apply { ips.forEach { put(it) } })
         }
+        // Mozilla's proxy (the Fox outbound) only carries TCP 80/443/8080/8443
+        // and UDP on a few ports; plain DNS on UDP 53 would be refused. Use
+        // DNS over HTTPS on port 443 through the tunnel instead.
+        val dnsServers = if (profile.protocol.equals("fox", ignoreCase = true)) {
+            listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
+        } else {
+            listOf(settings.remoteDns)
+        }
         val dns = JSONObject()
             .put("hosts", hosts)
-            .put("servers", JSONArray().put(settings.remoteDns))
+            .put("servers", JSONArray().apply { dnsServers.forEach { put(it) } })
             .put("tag", TAG_DNS)
         root.put("dns", dns)
 
@@ -299,6 +311,23 @@ object AralConfigManager {
                 }
             }
 
+            // Fox: the bundled Firefox VPN (Arman) core's local SOCKS5 proxy.
+            "fox" -> {
+                outbound.put("protocol", "socks")
+                val server = JSONObject()
+                    .put("address", profile.address)
+                    .put("port", profile.port)
+                if (profile.uuid.isNotEmpty()) {
+                    server.put(
+                        "users",
+                        JSONArray().put(
+                            JSONObject().put("user", profile.uuid).put("pass", profile.password)
+                        )
+                    )
+                }
+                settings.put("servers", JSONArray().put(server))
+            }
+
             else -> {
                 // hysteria2 / tuic / juicity are not Xray protocols; the service
                 // rejects them with a clear message before reaching this point.
@@ -307,7 +336,8 @@ object AralConfigManager {
         }
         outbound.put("settings", settings)
 
-        if (outbound.optString("protocol") != "freedom") {
+        val proto = outbound.optString("protocol")
+        if (proto != "freedom" && proto != "socks" && proto != "http") {
             populateTransportSettings(stream, profile)
             populateTlsSettings(stream, profile)
             outbound.put("streamSettings", stream)

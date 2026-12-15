@@ -1,0 +1,457 @@
+package com.aral.vpn.fox
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.TimeUnit
+
+/** One Firefox Account stored by the bundled Arman VPN ("Fox") core. */
+data class FoxAccount(
+    val id: String,
+    val email: String,
+    val status: String,
+    val active: Boolean,
+    val usedPercent: Double,
+    val hasPassword: Boolean
+)
+
+/** One Mozilla/Fastly exit location from GET /api/locations. */
+data class FoxLocation(
+    val code: String,
+    val name: String,
+    val city: String,
+    val server: String,
+    val recommended: Boolean
+)
+
+/** A running Firefox Accounts sign-in (POST/GET /api/signin). */
+data class FoxSignIn(
+    val id: String,
+    val email: String,
+    val step: String,
+    val message: String,
+    val error: String,
+    val errorCode: String,
+    val passwordAccepted: Boolean,
+    val captcha: String,
+    val accountId: String
+) {
+    val finished: Boolean
+        get() = step == "done" || step == "failed" || step == "cancelled"
+
+    val needsAnswer: Boolean
+        get() = step == "need_email_code" || step == "need_totp" ||
+            step == "need_unblock_code" || step == "need_captcha"
+}
+
+/** Result of starting the Fox tunnel for a VPN connection. */
+data class FoxEndpoint(
+    val host: String,
+    val port: Int,
+    val user: String,
+    val pass: String,
+    val locationName: String
+)
+
+data class FoxState(
+    val starting: Boolean = false,
+    val running: Boolean = false,
+    val error: String? = null,
+    val phase: String = "",
+    val message: String = "",
+    val code: String = "",
+    val accounts: List<FoxAccount> = emptyList(),
+    val locations: List<FoxLocation> = emptyList(),
+    val selectedCountry: String = "",
+    val locationName: String = "",
+    val socksHost: String = "127.0.0.1",
+    val socksPort: Int = 10810,
+    val socksUser: String = "",
+    val socksPass: String = ""
+)
+
+/**
+ * Runs the official Arman VPN ("Fox") core inside ARAL VPN.
+ *
+ * The core is the same static Go binary the Arman VPN project ships for Linux
+ * (see https://github.com/armanlife/arman-vpn-client): it is bundled as
+ * libfoxcore.so in jniLibs and started as a child process with its own data
+ * folder. It signs in to Firefox Accounts, gets a Guardian ProxyPass and
+ * serves a local SOCKS5 proxy on 127.0.0.1 that tunnels through Mozilla's
+ * Fastly servers. ARAL's Xray core uses that proxy as its outbound, so Fox
+ * locations behave like any other ARAL config.
+ */
+object FoxManager {
+
+    const val FOX_ID = "fox"
+    private const val TAG = "FoxManager"
+    private const val HOST = "127.0.0.1"
+    private const val DASH_PORT = 10820
+    private const val BASE = "http://$HOST:$DASH_PORT"
+    private val JSON = "application/json; charset=utf-8".toMediaType()
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val _state = MutableStateFlow(FoxState())
+    val state: StateFlow<FoxState> = _state.asStateFlow()
+
+    @Volatile private var process: Process? = null
+    @Volatile private var token: String? = null
+    @Volatile private var appContext: Context? = null
+
+    // ------------------------------------------------------------ lifecycle
+
+    /**
+     * Starts the Fox core when it is not running and loads its state.
+     * Blocking: call it from a background thread.
+     */
+    @Synchronized
+    fun ensureStarted(context: Context): Boolean {
+        val ctx = context.applicationContext
+        appContext = ctx
+        val dir = File(ctx.filesDir, "fox").apply { mkdirs() }
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libfoxcore.so")
+        if (!bin.exists()) {
+            _state.value = _state.value.copy(
+                starting = false,
+                running = false,
+                error = "Fox core binary is missing for this CPU type"
+            )
+            return false
+        }
+        val existing = process
+        if (existing != null && existing.isAlive && token != null) return true
+
+        _state.value = _state.value.copy(starting = true, error = null)
+        try {
+            prepareConfig(dir)
+            token = null
+            val log = File(dir, "fox.log")
+            val pb = ProcessBuilder(bin.absolutePath, "-data-dir", dir.absolutePath, "-plain")
+            pb.redirectErrorStream(true)
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            val p = pb.start()
+            process = p
+
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline) {
+                val tk = File(dir, "local-api.token")
+                    .takeIf { it.exists() }?.readText()?.trim().orEmpty()
+                if (tk.isNotEmpty()) {
+                    token = tk
+                    if (runCatching { statusJson() }.isSuccess) {
+                        refresh()
+                        _state.value = _state.value.copy(starting = false, running = true, error = null)
+                        return true
+                    }
+                }
+                if (!p.isAlive) break
+                Thread.sleep(200)
+            }
+            val tail = runCatching { log.readLines().takeLast(6).joinToString(" | ") }.getOrDefault("")
+            val exited = !p.isAlive
+            if (exited) runCatching { p.destroyForcibly() }
+            process = null
+            token = null
+            val err = if (exited) {
+                "Fox core exited (${p.exitValue()}): $tail"
+            } else {
+                "Fox core did not answer on $BASE"
+            }
+            _state.value = _state.value.copy(starting = false, running = false, error = err)
+            return false
+        } catch (t: Throwable) {
+            process = null
+            token = null
+            _state.value = _state.value.copy(
+                starting = false,
+                running = false,
+                error = t.message ?: t.javaClass.simpleName
+            )
+            return false
+        }
+    }
+
+    /** Stops the Fox core process (used when a Fox VPN connection ends). */
+    @Synchronized
+    fun stop() {
+        val p = process
+        process = null
+        token = null
+        if (p != null) {
+            runCatching { p.destroy() }
+            if (!runCatching { p.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                runCatching { p.destroyForcibly() }
+            }
+        }
+        _state.value = _state.value.copy(
+            running = false,
+            starting = false,
+            phase = "",
+            message = "",
+            code = ""
+        )
+    }
+
+    /**
+     * Creates or updates the core's config.json: the local SOCKS5 proxy listens
+     * on loopback with a random login, the dashboard only on 127.0.0.1.
+     */
+    private fun prepareConfig(dir: File) {
+        val file = File(dir, "config.json")
+        val root = if (file.exists()) {
+            runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
+        } else {
+            JSONObject()
+        }
+        var changed = !file.exists()
+        val proxy = root.optJSONObject("proxy") ?: JSONObject().also { root.put("proxy", it); changed = true }
+        if (proxy.optString("listen") != "$HOST:10810") {
+            proxy.put("listen", "$HOST:10810")
+            changed = true
+        }
+        if (proxy.optString("username").isBlank() || proxy.optString("password").isBlank()) {
+            proxy.put("username", "proxy" + (1000..9999).random())
+            proxy.put("password", randomPassword(16))
+            changed = true
+        }
+        val dash = root.optJSONObject("dashboard") ?: JSONObject().also { root.put("dashboard", it); changed = true }
+        if (!dash.optBoolean("enabled", true)) {
+            dash.put("enabled", true)
+            changed = true
+        }
+        if (dash.optString("listen") != "$HOST:$DASH_PORT") {
+            dash.put("listen", "$HOST:$DASH_PORT")
+            changed = true
+        }
+        if (changed) {
+            file.writeText(root.toString())
+        }
+    }
+
+    private fun randomPassword(length: Int): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+        return buildString { repeat(length) { append(alphabet.random()) } }
+    }
+
+    // ------------------------------------------------------------------ API
+
+    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+        val tk = token ?: error("Fox core is not running")
+        val builder = Request.Builder().url(BASE + path).header("X-Local-Token", tk)
+        when (method) {
+            "GET" -> builder.get()
+            "DELETE" -> builder.delete()
+            else -> builder.method(method, (body?.toString() ?: "{}").toRequestBody(JSON))
+        }
+        http.newCall(builder.build()).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            val obj = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (!resp.isSuccessful) {
+                val msg = obj.optString("error").ifBlank { "HTTP ${resp.code}" }
+                throw IllegalStateException(msg)
+            }
+            return obj
+        }
+    }
+
+    private fun statusJson(): JSONObject = request("GET", "/api/status")
+
+    /** Reloads status, accounts, locations and proxy details into [state]. */
+    @Synchronized
+    fun refresh() {
+        if (token == null) return
+        runCatching {
+            val status = statusJson()
+            val st = status.optJSONObject("state")
+
+            val accounts = ArrayList<FoxAccount>()
+            val accArr = request("GET", "/api/accounts").optJSONArray("accounts") ?: JSONArray()
+            for (i in 0 until accArr.length()) {
+                val a = accArr.optJSONObject(i) ?: continue
+                accounts += FoxAccount(
+                    id = a.optString("id"),
+                    email = a.optString("email").ifBlank { a.optString("name") },
+                    status = a.optString("status"),
+                    active = a.optBoolean("active"),
+                    usedPercent = a.optDouble("used_percent", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    hasPassword = a.optBoolean("has_password")
+                )
+            }
+
+            val locations = ArrayList<FoxLocation>()
+            val locArr = request("GET", "/api/locations").optJSONArray("locations") ?: JSONArray()
+            for (i in 0 until locArr.length()) {
+                val l = locArr.optJSONObject(i) ?: continue
+                locations += FoxLocation(
+                    code = l.optString("code"),
+                    name = l.optString("name"),
+                    city = l.optString("city"),
+                    server = l.optString("server"),
+                    recommended = l.optBoolean("recommended")
+                )
+            }
+
+            val proxy = request("GET", "/api/settings")
+                .optJSONObject("config")?.optJSONObject("proxy")
+            val listen = proxy?.optString("listen").orEmpty()
+            val port = listen.substringAfterLast(":", "").toIntOrNull() ?: 10810
+            val host = listen.substringBeforeLast(":", HOST).ifBlank { HOST }
+            val country = proxy?.optString("country").orEmpty()
+            val locationName = when {
+                country.isBlank() ->
+                    locations.firstOrNull { it.recommended }?.name ?: "Recommended"
+                else -> locations.firstOrNull { it.code.equals(country, true) }?.name ?: country
+            }
+
+            _state.value = _state.value.copy(
+                running = true,
+                error = null,
+                phase = st?.optString("phase").orEmpty(),
+                message = st?.optString("message").orEmpty(),
+                code = st?.optString("code").orEmpty(),
+                accounts = accounts,
+                locations = locations,
+                selectedCountry = country,
+                locationName = locationName,
+                socksHost = host,
+                socksPort = port,
+                socksUser = proxy?.optString("username").orEmpty(),
+                socksPass = proxy?.optString("password").orEmpty()
+            )
+        }.onFailure { Log.w(TAG, "refresh failed: ${it.message}") }
+    }
+
+    // -------------------------------------------------------------- sign-in
+
+    private fun parseSignIn(j: JSONObject): FoxSignIn = FoxSignIn(
+        id = j.optString("id"),
+        email = j.optString("email"),
+        step = j.optString("step"),
+        message = j.optString("message"),
+        error = j.optString("error"),
+        errorCode = j.optString("error_code"),
+        passwordAccepted = j.optBoolean("password_accepted"),
+        captcha = j.optString("captcha"),
+        accountId = j.optString("account_id")
+    )
+
+    fun startSignIn(email: String, password: String): FoxSignIn =
+        parseSignIn(
+            request(
+                "POST", "/api/signin",
+                JSONObject().put("email", email).put("password", password)
+            )
+        )
+
+    fun startSignInAgain(accountId: String): FoxSignIn =
+        parseSignIn(request("POST", "/api/signin", JSONObject().put("account_id", accountId)))
+
+    fun signInState(id: String): FoxSignIn = parseSignIn(request("GET", "/api/signin/$id"))
+
+    fun answerSignIn(id: String, value: String): FoxSignIn =
+        parseSignIn(request("POST", "/api/signin/$id", JSONObject().put("value", value)))
+
+    fun cancelSignIn(id: String) {
+        runCatching { request("DELETE", "/api/signin/$id") }
+    }
+
+    // ------------------------------------------------------------ accounts / servers
+
+    fun activateAccount(id: String) {
+        request("POST", "/api/accounts/$id/activate", JSONObject())
+        refresh()
+    }
+
+    fun removeAccount(id: String) {
+        request("DELETE", "/api/accounts/$id")
+        refresh()
+    }
+
+    fun refreshAccount(id: String) {
+        request("POST", "/api/accounts/$id/refresh", JSONObject())
+        refresh()
+    }
+
+    /** Selects a Mozilla location; "" is the recommended location. */
+    fun setLocation(country: String) {
+        request("POST", "/api/location", JSONObject().put("country", country))
+        refresh()
+    }
+
+    /** One-time sign-in link for the full Fox dashboard in a WebView. */
+    fun dashboardLoginUrl(): String {
+        val reply = request("POST", "/api/session/link", JSONObject())
+        return BASE + reply.optString("path")
+    }
+
+    // -------------------------------------------------------------- connect
+
+    private fun socksOpen(port: Int): Boolean = runCatching {
+        Socket().use { s ->
+            s.connect(InetSocketAddress(HOST, port), 400)
+            true
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Starts the Fox core, turns its proxy on and waits until the local SOCKS5
+     * listener is ready. Blocking: call it from a background thread.
+     * Throws IllegalStateException("NO_ACCOUNT") when no Firefox Account is
+     * signed in, or another message when connecting failed.
+     */
+    @Synchronized
+    fun prepareForConnect(context: Context): FoxEndpoint {
+        if (!ensureStarted(context)) {
+            throw IllegalStateException(_state.value.error ?: "Fox core did not start")
+        }
+        refresh()
+        if (_state.value.accounts.isEmpty()) {
+            throw IllegalStateException("NO_ACCOUNT")
+        }
+        request("POST", "/api/power", JSONObject().put("on", true))
+
+        val deadline = System.currentTimeMillis() + 45_000
+        var lastMessage = ""
+        while (System.currentTimeMillis() < deadline) {
+            refresh()
+            val cur = _state.value
+            val phase = cur.phase
+            val msg = cur.message
+            when {
+                phase == "running" && socksOpen(cur.socksPort) -> {
+                    return FoxEndpoint(
+                        host = cur.socksHost,
+                        port = cur.socksPort,
+                        user = cur.socksUser,
+                        pass = cur.socksPass,
+                        locationName = cur.locationName
+                    )
+                }
+                phase == "error" -> throw IllegalStateException(
+                    msg.ifBlank { "Fox proxy error" }
+                )
+                phase == "waiting" && (cur.code == "no_accounts" || cur.code == "no_usable_account") ->
+                    throw IllegalStateException(msg.ifBlank { "No usable Fox account" })
+            }
+            lastMessage = msg
+            Thread.sleep(500)
+        }
+        throw IllegalStateException(lastMessage.ifBlank { "Fox proxy did not start in time" })
+    }
+}

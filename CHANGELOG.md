@@ -1,5 +1,14 @@
 # تغییرات ARAL VPN
 
+## 2.7.3 — versionCode 15
+
+- بخش جدید **Fox** در تب «کانفیگ‌ها»: هستهٔ رسمی Arman VPN (کلاینت فایرفاکس/موزیلا) داخل برنامه قرار گرفت و
+  در پس‌زمینه اجرا می‌شود. در این بخش می‌توانید حساب فایرفاکس را وارد کنید (کد ایمیلی، تأییدیه، کپچا)، همهٔ
+  لوکیشن‌ها/سرورهای Mozilla را ببینید و انتخاب کنید، و پنل کامل Fox را باز کنید.
+- با انتخاب گزینهٔ «اتصال با سرورهای Fox»، ترافیک ARAL از طریق پروکسی محلی Fox و سرورهای Mozilla عبور می‌کند
+  (خروجی Xray به SOCKS5 محلی Fox وصل می‌شود؛ DNS از طریق DoH روی پورت ۴۴۳ حل می‌شود).
+- نسخهٔ هستهٔ Fox: 1.0.24 (arm64-v8a و x86_64). پروانهٔ Arman VPN: GPL-3.0 — فایل `licenses/arman-vpn-client-GPL-3.0.txt`.
+
 ## 2.7.1 — versionCode 13
 
 - Home screen: while connected, a 3D backdrop now sits behind the controls, with a glowing perspective grid floor and a slowly rotating wireframe globe. It fades in on connect and out on disconnect.
