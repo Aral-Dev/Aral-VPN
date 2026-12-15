@@ -14,8 +14,8 @@ android {
         applicationId = "com.aral.vpn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.7.4"
+        versionCode = 17
+        versionName = "2.7.5"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

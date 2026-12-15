@@ -43,10 +43,16 @@ data class FoxSignIn(
     val message: String,
     val error: String,
     val errorCode: String,
+    val passwordAccepted: Boolean,
+    val captcha: String,
     val accountId: String
 ) {
     val finished: Boolean
         get() = step == "done" || step == "failed" || step == "cancelled"
+
+    val needsAnswer: Boolean
+        get() = step == "need_email_code" || step == "need_totp" ||
+            step == "need_unblock_code" || step == "need_captcha"
 }
 
 /** Result of starting the Fox tunnel for a VPN connection. */
@@ -346,8 +352,23 @@ object FoxManager {
         message = branded(j.optString("message")),
         error = branded(j.optString("error")),
         errorCode = j.optString("error_code"),
+        passwordAccepted = j.optBoolean("password_accepted"),
+        captcha = j.optString("captcha"),
         accountId = j.optString("account_id")
     )
+
+    /** Starts a Firefox Accounts sign-in with the email and password typed in ARAL. */
+    fun startSignIn(email: String, password: String): FoxSignIn =
+        parseSignIn(
+            request(
+                "POST", "/api/signin",
+                JSONObject().put("email", email).put("password", password)
+            )
+        )
+
+    /** Answers the current step: a code, an unblock code or a CAPTCHA. */
+    fun answerSignIn(id: String, value: String): FoxSignIn =
+        parseSignIn(request("POST", "/api/signin/$id", JSONObject().put("value", value)))
 
     /** Adds the account from the session token that the browser login page gave. */
     fun startBrowserSignIn(email: String, sessionToken: String): FoxSignIn =

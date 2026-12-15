@@ -70,7 +70,8 @@ private fun locationLabel(state: FoxState, recommended: String): String =
 /**
  * The "Fox" group in the Configs tab: ARAL's Firefox VPN section. It shows the
  * signed-in Firefox Accounts, the full location list and the connection
- * profile, with the Firefox login page behind a single link.
+ * profile, with the in-app email-and-password sign-in dialog behind a single
+ * link.
  */
 @Composable
 fun FoxSection(viewModel: AralViewModel, modifier: Modifier = Modifier) {
@@ -181,7 +182,7 @@ fun FoxSection(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                         }
                     }
 
-                    // Firefox Accounts login: one link to Mozilla's own page.
+                    // Firefox Accounts login: opens the in-app email/password dialog.
                     TextButton(
                         onClick = { showLogin = true },
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
@@ -330,6 +331,6 @@ fun FoxSection(viewModel: AralViewModel, modifier: Modifier = Modifier) {
     }
 
     if (showLogin) {
-        FoxLoginScreen(onDismiss = { showLogin = false })
+        FoxSignInDialog(onDismiss = { showLogin = false })
     }
 }

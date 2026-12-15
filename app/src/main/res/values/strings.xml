@@ -187,6 +187,7 @@
 
     <!-- v2.7.3 Fox (Firefox VPN) -->
     <!-- v2.7.4 Fox (Firefox VPN) -->
+    <!-- v2.7.5 Fox (Firefox VPN) -->
     <string name="fox_title">Fox</string>
     <string name="fox_starting">در حال آماده‌سازی Fox…</string>
     <string name="fox_not_running">Fox آماده نیست؛ برای شروع دوباره بزنید.</string>
@@ -198,13 +199,50 @@
     <string name="fox_select">انتخاب Fox</string>
     <string name="fox_sign_in">ورود با حساب فایرفاکس</string>
     <string name="fox_add_account">افزودن حساب فایرفاکس</string>
-    <string name="fox_login_title">ورود با حساب فایرفاکس</string>
+    <string name="fox_login_title">ورود به حساب فایرفاکس</string>
+    <string name="fox_signin_working_title">ورود به حساب فایرفاکس</string>
     <string name="fox_login_loading">در حال باز کردن صفحهٔ ورود فایرفاکس…</string>
     <string name="fox_login_failed">ورود ناموفق بود. دوباره تلاش کنید.</string>
+    <string name="fox_signin_intro">ایمیل و رمز عبور حساب فایرفاکس خود را وارد کنید.</string>
+    <string name="fox_email">ایمیل حساب فایرفاکس</string>
+    <string name="fox_password">رمز عبور</string>
+    <string name="fox_login">ورود</string>
+    <string name="fox_show_password">نمایش رمز</string>
+    <string name="fox_hide_password">پنهان کردن رمز</string>
+    <string name="fox_email_invalid">ایمیل را درست وارد کنید.</string>
+    <string name="fox_password_empty">رمز عبور را وارد کنید.</string>
+    <string name="fox_confirm">تأیید</string>
+    <string name="fox_continue">ادامه</string>
+    <string name="fox_cancel">انصراف</string>
     <string name="fox_retry">تلاش دوباره</string>
     <string name="fox_close">بستن</string>
     <string name="fox_servers_title">سرورهای Fox — %1$d لوکیشن</string>
     <string name="fox_signin_working">در حال ورود…</string>
+    <string name="fox_signin_done">حساب فایرفاکس اضافه شد.</string>
+    <string name="fox_signin_cancelled">ورود لغو شد.</string>
+    <string name="fox_code_label">کد</string>
+    <string name="fox_captcha_label">حروف داخل تصویر</string>
+    <string name="fox_captcha_broken">تصویر امنیتی نمایش داده نشد.</string>
+    <string name="fox_step_email_code">کد تأیید فرستاده‌شده به %1$s را وارد کنید.</string>
+    <string name="fox_step_totp">کد برنامهٔ احراز هویت را وارد کنید.</string>
+    <string name="fox_step_unblock_code">Mozilla این ورود را غیرعادی دید و کد رفع مسدودی به %1$s فرستاد. آن را وارد کنید.</string>
+    <string name="fox_step_captcha">حروف داخل تصویر را وارد کنید.</string>
+    <string name="fox_step_email_link">لینک تأیید فرستاده‌شده به %1$s را باز کنید، سپس «ادامه» را بزنید.</string>
+    <string name="fox_err_no_account">حسابی با این ایمیل در فایرفاکس وجود ندارد.</string>
+    <string name="fox_err_wrong_password">رمز عبور اشتباه است.</string>
+    <string name="fox_err_no_password">این حساب رمز عبور ندارد؛ با گوگل یا اپل ساخته شده است. در accounts.firefox.com رمز تعیین کنید و دوباره وارد شوید.</string>
+    <string name="fox_err_too_many_attempts">تلاش‌های زیاد بود. کمی صبر کنید و دوباره تلاش کنید.</string>
+    <string name="fox_err_unblock_rejected">کد رفع مسدودی قبول نشد. از کد آخرین ایمیل Mozilla استفاده کنید.</string>
+    <string name="fox_err_wrong_code">کد اشتباه یا منقضی است. از کد آخرین ایمیل Mozilla استفاده کنید.</string>
+    <string name="fox_err_wrong_totp">کد اشتباه است. کد تازهٔ برنامهٔ احراز هویت را وارد کنید.</string>
+    <string name="fox_err_too_many_codes">کدهای اشتباه زیاد بود. از اول دوباره تلاش کنید.</string>
+    <string name="fox_err_timed_out">ورود خیلی طول کشید. دوباره تلاش کنید.</string>
+    <string name="fox_err_network">به Mozilla دسترسی نبود. اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="fox_err_dns">سرورهای DNS جواب ندادند. کمی بعد دوباره تلاش کنید.</string>
+    <string name="fox_err_blocked">بررسی امنیتی Mozilla این ورود را نپذیرفت. کمی بعد دوباره تلاش کنید یا از صفحهٔ ورود فایرفاکس استفاده کنید.</string>
+    <string name="fox_err_token_blocked">مرحلهٔ نهایی افزودن حساب کامل نشد. دوباره تلاش کنید.</string>
+    <string name="fox_browser_signin">ورود از طریق صفحهٔ فایرفاکس</string>
+    <string name="fox_create_account">ساخت حساب فایرفاکس</string>
     <string name="fox_account_active">فعال</string>
     <string name="fox_no_account">ابتدا یک حساب فایرفاکس در بخش Fox وارد کنید.</string>
     <string name="fox_delete_account">حذف حساب</string>

@@ -187,6 +187,7 @@
 
     <!-- v2.7.3 Fox (Firefox VPN) -->
     <!-- v2.7.4 Fox (Firefox VPN) -->
+    <!-- v2.7.5 Fox (Firefox VPN) -->
     <string name="fox_title">Fox</string>
     <string name="fox_starting">Starting Fox…</string>
     <string name="fox_not_running">Fox is not running — tap to start it again.</string>
@@ -198,13 +199,50 @@
     <string name="fox_select">Select Fox</string>
     <string name="fox_sign_in">Sign in with Firefox Account</string>
     <string name="fox_add_account">Add Firefox Account</string>
-    <string name="fox_login_title">Sign in with Firefox Account</string>
+    <string name="fox_login_title">Sign in to Firefox Account</string>
+    <string name="fox_signin_working_title">Sign in to Firefox Account</string>
     <string name="fox_login_loading">Opening the Firefox sign-in page…</string>
     <string name="fox_login_failed">Sign-in failed. Try again.</string>
+    <string name="fox_signin_intro">Enter your Firefox Account email and password.</string>
+    <string name="fox_email">Firefox Account email</string>
+    <string name="fox_password">Password</string>
+    <string name="fox_login">Sign in</string>
+    <string name="fox_show_password">Show password</string>
+    <string name="fox_hide_password">Hide password</string>
+    <string name="fox_email_invalid">Enter a valid email.</string>
+    <string name="fox_password_empty">Enter the password.</string>
+    <string name="fox_confirm">Confirm</string>
+    <string name="fox_continue">Continue</string>
+    <string name="fox_cancel">Cancel</string>
     <string name="fox_retry">Try again</string>
     <string name="fox_close">Close</string>
     <string name="fox_servers_title">Fox servers — %1$d locations</string>
     <string name="fox_signin_working">Signing in…</string>
+    <string name="fox_signin_done">Firefox Account added.</string>
+    <string name="fox_signin_cancelled">Sign-in cancelled.</string>
+    <string name="fox_code_label">Code</string>
+    <string name="fox_captcha_label">Characters in the image</string>
+    <string name="fox_captcha_broken">The CAPTCHA image could not be shown.</string>
+    <string name="fox_step_email_code">Enter the verification code sent to %1$s.</string>
+    <string name="fox_step_totp">Enter the code from your authenticator app.</string>
+    <string name="fox_step_unblock_code">Mozilla found this sign-in unusual and emailed an unblock code to %1$s. Enter it.</string>
+    <string name="fox_step_captcha">Type the characters shown in the image.</string>
+    <string name="fox_step_email_link">Open the confirmation link sent to %1$s, then tap Continue.</string>
+    <string name="fox_err_no_account">No Firefox Account exists for this email.</string>
+    <string name="fox_err_wrong_password">Incorrect password.</string>
+    <string name="fox_err_no_password">This account has no password: it was made with Google or Apple sign-in. Set a password on accounts.firefox.com, then sign in again.</string>
+    <string name="fox_err_too_many_attempts">Too many attempts. Wait a while and try again.</string>
+    <string name="fox_err_unblock_rejected">The unblock code was not accepted. Use the code from the latest email from Mozilla.</string>
+    <string name="fox_err_wrong_code">Wrong or expired code. Use the code from the latest email from Mozilla.</string>
+    <string name="fox_err_wrong_totp">Wrong code. Enter the code the authenticator app shows now.</string>
+    <string name="fox_err_too_many_codes">Too many wrong codes. Start the sign-in again.</string>
+    <string name="fox_err_timed_out">The sign-in took too long. Start it again.</string>
+    <string name="fox_err_network">Mozilla could not be reached. Check the internet connection and try again.</string>
+    <string name="fox_err_dns">The DNS servers did not answer. Try again a little later.</string>
+    <string name="fox_err_blocked">Mozilla\'s security check refused this sign-in. Try again later or use the Firefox sign-in page.</string>
+    <string name="fox_err_token_blocked">The last step of adding the account did not complete. Try again.</string>
+    <string name="fox_browser_signin">Sign in through the Firefox page</string>
+    <string name="fox_create_account">Create a Firefox Account</string>
     <string name="fox_account_active">Active</string>
     <string name="fox_no_account">First sign in with a Firefox Account in the Fox section.</string>
     <string name="fox_delete_account">Remove account</string>

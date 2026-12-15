@@ -1,13 +1,18 @@
 package com.aral.vpn.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,17 +20,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,8 +54,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -50,6 +70,7 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import com.aral.vpn.R
 import com.aral.vpn.fox.FoxManager
+import com.aral.vpn.fox.FoxSignIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -61,21 +82,537 @@ import org.json.JSONObject
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
-/** The Firefox Accounts sign-in page, as Firefox desktop opens it for Sync. */
+/**
+ * ARAL's Firefox Accounts sign-in dialog for Fox. The person types the Firefox
+ * Account email and password in the app; the bundled core signs in, and the
+ * dialog asks for whatever Mozilla wants next (an email code, an authenticator
+ * code, an unblock code or a CAPTCHA), exactly as the reference app does.
+ */
+@Composable
+fun FoxSignInDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var signIn by remember { mutableStateOf<FoxSignIn?>(null) }
+    var answer by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var formProblem by remember { mutableStateOf("") }
+    var browserFallback by remember { mutableStateOf(false) }
+    var showBrowser by remember { mutableStateOf(false) }
+
+    fun apply(next: FoxSignIn) {
+        if (next.step == "failed" &&
+            (next.errorCode == "wrong_password" || next.errorCode == "no_account")
+        ) {
+            signIn = null
+            formProblem = next.errorCode
+            error = null
+            return
+        }
+        if (next.step != signIn?.step) answer = ""
+        signIn = next
+        error = null
+        formProblem = ""
+        if (next.step == "done") {
+            scope.launch(Dispatchers.IO) { FoxManager.refresh() }
+        }
+        if (next.step == "failed" && (next.errorCode == "blocked" || next.errorCode == "token_blocked")) {
+            browserFallback = true
+        }
+    }
+
+    fun poll(id: String) {
+        scope.launch {
+            var failures = 0
+            while (isActive && signIn?.id == id) {
+                delay(1000)
+                val next = withContext(Dispatchers.IO) {
+                    runCatching { FoxManager.signInState(id) }.getOrNull()
+                }
+                if (next == null) {
+                    failures++
+                    if (failures >= 8) {
+                        error = context.getString(R.string.fox_login_failed)
+                        break
+                    }
+                    continue
+                }
+                failures = 0
+                apply(next)
+                if (next.finished || next.step != "working") break
+            }
+        }
+    }
+
+    fun start() {
+        val mail = email.trim()
+        val problem = when {
+            !mail.contains("@") -> "invalid_email"
+            password.isEmpty() -> "empty_password"
+            else -> ""
+        }
+        if (problem.isNotEmpty()) {
+            formProblem = problem
+            error = null
+            return
+        }
+        formProblem = ""
+        error = null
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { FoxManager.startSignIn(mail, password) }
+            }
+            busy = false
+            result.onSuccess { started ->
+                apply(started)
+                if (started.step == "working" && !started.finished) poll(started.id)
+            }.onFailure {
+                error = it.message ?: context.getString(R.string.fox_login_failed)
+            }
+        }
+    }
+
+    fun submitAnswer() {
+        val current = signIn ?: return
+        val value = answer.trim().ifBlank {
+            if (current.step == "need_email_link") "ok" else return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { FoxManager.answerSignIn(current.id, value) }
+            }
+            busy = false
+            result.onSuccess { next ->
+                apply(next)
+                if (next.step == "working" && !next.finished) poll(next.id)
+            }.onFailure {
+                error = it.message ?: context.getString(R.string.fox_login_failed)
+            }
+        }
+    }
+
+    fun close() {
+        val active = signIn?.takeIf { !it.finished }
+        if (active != null) {
+            scope.launch(Dispatchers.IO) { FoxManager.cancelSignIn(active.id) }
+        }
+        onDismiss()
+    }
+
+    fun restart() {
+        val active = signIn?.takeIf { !it.finished }
+        if (active != null) {
+            scope.launch(Dispatchers.IO) { FoxManager.cancelSignIn(active.id) }
+        }
+        signIn = null
+        answer = ""
+        error = null
+        formProblem = ""
+        browserFallback = false
+        password = ""
+    }
+
+    val current = signIn
+
+    Dialog(
+        onDismissRequest = { close() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(
+                            if (current?.email.isNullOrBlank()) R.string.fox_login_title
+                            else R.string.fox_signin_working_title
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { close() }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.fox_close)
+                        )
+                    }
+                }
+
+                if (current == null) {
+                    Text(
+                        text = stringResource(R.string.fox_signin_intro),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; if (formProblem == "invalid_email") formProblem = "" },
+                        label = { Text(stringResource(R.string.fox_email)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(R.string.fox_password)) },
+                        singleLine = true,
+                        visualTransformation =
+                            if (showPassword) VisualTransformation.None
+                            else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    if (showPassword) Icons.Filled.VisibilityOff
+                                    else Icons.Filled.Visibility,
+                                    contentDescription = stringResource(
+                                        if (showPassword) R.string.fox_hide_password
+                                        else R.string.fox_show_password
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (formProblem.isNotEmpty()) {
+                        Text(
+                            text = problemText(formProblem),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (formProblem == "no_account") {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://accounts.firefox.com/")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(stringResource(R.string.fox_create_account))
+                        }
+                    }
+                    error?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Button(
+                        onClick = { start() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(stringResource(R.string.fox_login))
+                    }
+                    TextButton(
+                        onClick = { showBrowser = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(stringResource(R.string.fox_browser_signin))
+                    }
+                    TextButton(
+                        onClick = { close() },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(stringResource(R.string.fox_cancel))
+                    }
+                } else {
+                    when {
+                        current.step == "done" -> {
+                            Text(
+                                text = stringResource(R.string.fox_signin_done),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Button(
+                                onClick = { close() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.fox_close))
+                            }
+                        }
+                        current.step == "failed" || current.step == "cancelled" -> {
+                            Text(
+                                text = if (current.step == "cancelled") {
+                                    stringResource(R.string.fox_signin_cancelled)
+                                } else {
+                                    problemText(current.errorCode, current.error)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            error?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (browserFallback) {
+                                Button(
+                                    onClick = { showBrowser = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(stringResource(R.string.fox_browser_signin))
+                                }
+                            }
+                            Button(
+                                onClick = { restart() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.fox_retry))
+                            }
+                            TextButton(
+                                onClick = { close() },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text(stringResource(R.string.fox_close))
+                            }
+                        }
+                        current.step == "working" || current.step == "need_email_link" -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = stepInstruction(current),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (current.step == "need_email_link") {
+                                Button(
+                                    onClick = { submitAnswer() },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(stringResource(R.string.fox_continue))
+                                }
+                            }
+                            error?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (current.step == "working") {
+                                TextButton(
+                                    onClick = { close() },
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) {
+                                    Text(stringResource(R.string.fox_cancel))
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(
+                                text = stepInstruction(current),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (current.step == "need_captcha" && current.captcha.isNotBlank()) {
+                                CaptchaImage(current.captcha)
+                            }
+                            if (current.error.isNotBlank()) {
+                                Text(
+                                    text = problemText(current.errorCode, current.error),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (current.needsAnswer) {
+                                val numeric = current.step == "need_email_code" ||
+                                    current.step == "need_totp"
+                                OutlinedTextField(
+                                    value = answer,
+                                    onValueChange = { value ->
+                                        answer = if (numeric) {
+                                            keepCodeDigits(value)
+                                        } else {
+                                            value
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                if (current.step == "need_captcha") R.string.fox_captcha_label
+                                                else R.string.fox_code_label
+                                            )
+                                        )
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = if (numeric) KeyboardType.Number
+                                        else KeyboardType.Text
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            error?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = { submitAnswer() },
+                                    enabled = !busy && (answer.isNotBlank() || current.step == "need_email_link"),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (busy) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(stringResource(R.string.fox_confirm))
+                                }
+                                OutlinedButton(onClick = { close() }) {
+                                    Text(stringResource(R.string.fox_cancel))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBrowser) {
+        FoxBrowserLoginScreen(
+            onDismiss = {
+                showBrowser = false
+                onDismiss()
+            }
+        )
+    }
+}
+
+/** Keeps only 0-9 digits (Persian and Arabic digits become 0-9). */
+private fun keepCodeDigits(text: String): String = buildString {
+    for (ch in text) {
+        when (ch) {
+            in '0'..'9' -> append(ch)
+            in '\u06F0'..'\u06F9' -> append(('0' + (ch - '\u06F0')))
+            in '\u0660'..'\u0669' -> append(('0' + (ch - '\u0660')))
+        }
+    }
+}
+
+@Composable
+private fun problemText(code: String, fallback: String = ""): String = when (code) {
+    "no_account" -> stringResource(R.string.fox_err_no_account)
+    "wrong_password" -> stringResource(R.string.fox_err_wrong_password)
+    "no_password" -> stringResource(R.string.fox_err_no_password)
+    "too_many_attempts" -> stringResource(R.string.fox_err_too_many_attempts)
+    "unblock_code_rejected" -> stringResource(R.string.fox_err_unblock_rejected)
+    "wrong_code" -> stringResource(R.string.fox_err_wrong_code)
+    "wrong_totp" -> stringResource(R.string.fox_err_wrong_totp)
+    "too_many_codes" -> stringResource(R.string.fox_err_too_many_codes)
+    "timed_out" -> stringResource(R.string.fox_err_timed_out)
+    "network" -> stringResource(R.string.fox_err_network)
+    "dns" -> stringResource(R.string.fox_err_dns)
+    "blocked" -> stringResource(R.string.fox_err_blocked)
+    "token_blocked" -> stringResource(R.string.fox_err_token_blocked)
+    "invalid_email" -> stringResource(R.string.fox_email_invalid)
+    "empty_password" -> stringResource(R.string.fox_password_empty)
+    else -> fallback.ifBlank { stringResource(R.string.fox_login_failed) }
+}
+
+@Composable
+private fun stepInstruction(s: FoxSignIn): String = when (s.step) {
+    "working" -> stringResource(R.string.fox_signin_working)
+    "need_email_code" -> stringResource(R.string.fox_step_email_code, s.email)
+    "need_totp" -> stringResource(R.string.fox_step_totp)
+    "need_unblock_code" -> stringResource(R.string.fox_step_unblock_code, s.email)
+    "need_captcha" -> stringResource(R.string.fox_step_captcha)
+    "need_email_link" -> stringResource(R.string.fox_step_email_link, s.email)
+    else -> s.message
+}
+
+@Composable
+private fun CaptchaImage(dataUrl: String) {
+    val bitmap = remember(dataUrl) {
+        val b64 = dataUrl.substringAfter("base64,", "")
+        if (b64.isEmpty()) null else runCatching {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(80.dp)
+        )
+    } else {
+        Text(
+            text = stringResource(R.string.fox_captcha_broken),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Browser fallback: Mozilla's own sign-in page, used only when Fastly's bot
+// check refuses the direct email-and-password sign-in.
+// ---------------------------------------------------------------------------
+
 private const val LOGIN_URL =
     "https://accounts.firefox.com/?context=fx_desktop_v3&service=sync&action=email"
 
-/** Firefox Accounts only sends its WebChannel messages to a Firefox user agent. */
 private const val FIREFOX_UA =
     "Mozilla/5.0 (Android 14; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0"
 
 private const val BRIDGE_NAME = "AralFox"
 private val TOKEN_PATTERN = Regex("^[0-9a-f]{64}$")
 
-/**
- * Runs in every page of the login: forwards the page's WebChannel messages to
- * [BRIDGE_NAME] and gives back the replies. It installs itself only once.
- */
 private val HOOK_JS = """
 (function () {
   if (window.__aralFoxHooked) return;
@@ -103,14 +640,8 @@ private fun jsValue(value: Any?): String = when (value) {
     else -> JSONObject.quote(value.toString())
 }
 
-/**
- * ARAL's sign-in screen for Fox. It opens Mozilla's own Firefox Accounts login
- * page, answers its WebChannel questions and hands the signed-in session to
- * the Fox core. The core adds the account once Mozilla confirms the sign-in;
- * any code Firefox asks for is entered on the same page.
- */
 @Composable
-fun FoxLoginScreen(onDismiss: () -> Unit) {
+private fun FoxBrowserLoginScreen(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val main = remember { Handler(Looper.getMainLooper()) }
