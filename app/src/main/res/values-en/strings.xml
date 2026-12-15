@@ -186,29 +186,24 @@
     <string name="usage_hint">Traffic is only counted while the ARAL VPN tunnel is connected on this device.</string>
 
     <!-- v2.7.3 Fox (Firefox VPN) -->
+    <!-- v2.7.4 Fox (Firefox VPN) -->
     <string name="fox_title">Fox</string>
     <string name="fox_starting">Starting Fox…</string>
     <string name="fox_not_running">Fox is not running — tap to start it again.</string>
     <string name="fox_signed_out">Sign in with a Firefox Account to use it</string>
     <string name="fox_recommended">Recommended</string>
-    <string name="fox_use_title">Connect through Fox (Mozilla) servers</string>
+    <string name="fox_use_title">Connect through Fox servers</string>
     <string name="fox_use_hint">Select this to route ARAL through Fox, then tap Connect on the Home tab.</string>
     <string name="fox_selected">Fox is the active connection</string>
     <string name="fox_select">Select Fox</string>
     <string name="fox_sign_in">Sign in with Firefox Account</string>
-    <string name="fox_add_account">Add account</string>
-    <string name="fox_panel">Fox panel</string>
-    <string name="fox_panel_title">Fox panel</string>
+    <string name="fox_add_account">Add Firefox Account</string>
+    <string name="fox_login_title">Sign in with Firefox Account</string>
+    <string name="fox_login_loading">Opening the Firefox sign-in page…</string>
+    <string name="fox_login_failed">Sign-in failed. Try again.</string>
     <string name="fox_retry">Try again</string>
-    <string name="fox_servers_title">Fox servers — %1$d locations</string>
-    <string name="fox_email">Firefox Account email</string>
-    <string name="fox_password">Password</string>
-    <string name="fox_login">Sign in</string>
-    <string name="fox_cancel">Cancel</string>
-    <string name="fox_confirm">Confirm</string>
     <string name="fox_close">Close</string>
-    <string name="fox_signin_done">Firefox Account added.</string>
-    <string name="fox_signin_answer">Enter the code or answer</string>
+    <string name="fox_servers_title">Fox servers — %1$d locations</string>
     <string name="fox_signin_working">Signing in…</string>
     <string name="fox_account_active">Active</string>
     <string name="fox_no_account">First sign in with a Firefox Account in the Fox section.</string>

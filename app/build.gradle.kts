@@ -14,8 +14,8 @@ android {
         applicationId = "com.aral.vpn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "2.7.3"
+        versionCode = 16
+        versionName = "2.7.4"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -185,6 +185,9 @@ dependencies {
 
     // OkHttp (panel + subscription fetch)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // WebView proxy override for the Fox login page
+    implementation("androidx.webkit:webkit:1.11.0")
 
     // QR scanner for importing share links (graceful, optional at runtime)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

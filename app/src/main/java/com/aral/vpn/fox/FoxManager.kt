@@ -16,7 +16,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
 
-/** One Firefox Account stored by the bundled Arman VPN ("Fox") core. */
+/** One Firefox Account stored by the bundled Firefox VPN ("Fox") core. */
 data class FoxAccount(
     val id: String,
     val email: String,
@@ -43,16 +43,10 @@ data class FoxSignIn(
     val message: String,
     val error: String,
     val errorCode: String,
-    val passwordAccepted: Boolean,
-    val captcha: String,
     val accountId: String
 ) {
     val finished: Boolean
         get() = step == "done" || step == "failed" || step == "cancelled"
-
-    val needsAnswer: Boolean
-        get() = step == "need_email_code" || step == "need_totp" ||
-            step == "need_unblock_code" || step == "need_captcha"
 }
 
 /** Result of starting the Fox tunnel for a VPN connection. */
@@ -82,15 +76,14 @@ data class FoxState(
 )
 
 /**
- * Runs the official Arman VPN ("Fox") core inside ARAL VPN.
+ * Runs the bundled "Fox" core inside ARAL VPN.
  *
- * The core is the same static Go binary the Arman VPN project ships for Linux
- * (see https://github.com/armanlife/arman-vpn-client): it is bundled as
- * libfoxcore.so in jniLibs and started as a child process with its own data
- * folder. It signs in to Firefox Accounts, gets a Guardian ProxyPass and
- * serves a local SOCKS5 proxy on 127.0.0.1 that tunnels through Mozilla's
- * Fastly servers. ARAL's Xray core uses that proxy as its outbound, so Fox
- * locations behave like any other ARAL config.
+ * The core is a static Go binary bundled as libfoxcore.so in jniLibs and
+ * started as a child process with its own data folder. It signs in to Firefox
+ * Accounts, gets a Guardian ProxyPass and serves a local SOCKS5 proxy on
+ * 127.0.0.1 that tunnels through Mozilla's Fastly servers. ARAL's Xray core
+ * uses that proxy as its outbound, so Fox locations behave like any other
+ * ARAL config.
  */
 object FoxManager {
 
@@ -168,10 +161,11 @@ object FoxManager {
             if (exited) runCatching { p.destroyForcibly() }
             process = null
             token = null
+            Log.w(TAG, "Fox core did not start (exited=$exited): $tail")
             val err = if (exited) {
-                "Fox core exited (${p.exitValue()}): $tail"
+                "Fox core stopped while starting"
             } else {
-                "Fox core did not answer on $BASE"
+                "Fox core did not start in time"
             }
             _state.value = _state.value.copy(starting = false, running = false, error = err)
             return false
@@ -207,6 +201,12 @@ object FoxManager {
             code = ""
         )
     }
+
+    /** Keeps the core's own wording out of the ARAL UI. */
+    private fun branded(text: String): String = text
+        .replace("Arman VPN app", "ARAL VPN")
+        .replace("Arman VPN", "ARAL VPN")
+        .replace("arman-vpn", "ARAL")
 
     /**
      * Creates or updates the core's config.json: the local SOCKS5 proxy listens
@@ -343,32 +343,37 @@ object FoxManager {
         id = j.optString("id"),
         email = j.optString("email"),
         step = j.optString("step"),
-        message = j.optString("message"),
-        error = j.optString("error"),
+        message = branded(j.optString("message")),
+        error = branded(j.optString("error")),
         errorCode = j.optString("error_code"),
-        passwordAccepted = j.optBoolean("password_accepted"),
-        captcha = j.optString("captcha"),
         accountId = j.optString("account_id")
     )
 
-    fun startSignIn(email: String, password: String): FoxSignIn =
+    /** Adds the account from the session token that the browser login page gave. */
+    fun startBrowserSignIn(email: String, sessionToken: String): FoxSignIn =
         parseSignIn(
             request(
-                "POST", "/api/signin",
-                JSONObject().put("email", email).put("password", password)
+                "POST", "/api/signin/browser",
+                JSONObject().put("email", email).put("session_token", sessionToken)
             )
         )
 
-    fun startSignInAgain(accountId: String): FoxSignIn =
-        parseSignIn(request("POST", "/api/signin", JSONObject().put("account_id", accountId)))
-
     fun signInState(id: String): FoxSignIn = parseSignIn(request("GET", "/api/signin/$id"))
-
-    fun answerSignIn(id: String, value: String): FoxSignIn =
-        parseSignIn(request("POST", "/api/signin/$id", JSONObject().put("value", value)))
 
     fun cancelSignIn(id: String) {
         runCatching { request("DELETE", "/api/signin/$id") }
+    }
+
+    /** Opens the local sign-in proxy for the browser login page; its address or null. */
+    fun openSignInProxy(): String? = runCatching {
+        request("POST", "/api/signin/browser/proxy", JSONObject().put("port", 0))
+            .optString("address")
+            .ifBlank { null }
+    }.getOrNull()
+
+    /** Closes the sign-in proxy when the login page closes. */
+    fun closeSignInProxy() {
+        runCatching { request("DELETE", "/api/signin/browser/proxy") }
     }
 
     // ------------------------------------------------------------ accounts / servers
@@ -392,12 +397,6 @@ object FoxManager {
     fun setLocation(country: String) {
         request("POST", "/api/location", JSONObject().put("country", country))
         refresh()
-    }
-
-    /** One-time sign-in link for the full Fox dashboard in a WebView. */
-    fun dashboardLoginUrl(): String {
-        val reply = request("POST", "/api/session/link", JSONObject())
-        return BASE + reply.optString("path")
     }
 
     // -------------------------------------------------------------- connect
@@ -444,14 +443,14 @@ object FoxManager {
                     )
                 }
                 phase == "error" -> throw IllegalStateException(
-                    msg.ifBlank { "Fox proxy error" }
+                    branded(msg).ifBlank { "Fox proxy error" }
                 )
                 phase == "waiting" && (cur.code == "no_accounts" || cur.code == "no_usable_account") ->
-                    throw IllegalStateException(msg.ifBlank { "No usable Fox account" })
+                    throw IllegalStateException(branded(msg).ifBlank { "No usable Fox account" })
             }
             lastMessage = msg
             Thread.sleep(500)
         }
-        throw IllegalStateException(lastMessage.ifBlank { "Fox proxy did not start in time" })
+        throw IllegalStateException(branded(lastMessage).ifBlank { "Fox proxy did not start in time" })
     }
 }

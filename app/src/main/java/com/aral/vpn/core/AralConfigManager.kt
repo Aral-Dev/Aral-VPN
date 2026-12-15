@@ -311,7 +311,7 @@ object AralConfigManager {
                 }
             }
 
-            // Fox: the bundled Firefox VPN (Arman) core's local SOCKS5 proxy.
+            // Fox: the bundled Firefox VPN core's local SOCKS5 proxy.
             "fox" -> {
                 outbound.put("protocol", "socks")
                 val server = JSONObject()
