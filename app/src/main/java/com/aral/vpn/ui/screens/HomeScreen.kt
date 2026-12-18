@@ -71,6 +71,7 @@ import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectedBackdrop
 import com.aral.vpn.ui.components.connectionSpeedFactor
@@ -181,6 +182,8 @@ fun HomeScreen(
                     )
                 )
                 Spacer(Modifier.weight(1f))
+                AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
+                Spacer(Modifier.width(2.dp))
                 ThemeToggle(
                     darkTheme = settings.darkTheme,
                     onToggle = { viewModel.toggleTheme() }
@@ -204,53 +207,6 @@ fun HomeScreen(
                 contentAlignment = Alignment.Center
             ) {
                 ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
-            }
-        }
-
-        // FOX: opens the Firefox VPN as a second app inside ARAL
-        item {
-            Card(
-                onClick = onOpenFox,
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Public,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.fox_title),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = com.aral.vpn.ui.theme.AralSerif
-                            )
-                        )
-                        Text(
-                            text = stringResource(R.string.fox_open_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 

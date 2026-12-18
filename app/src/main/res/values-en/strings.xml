@@ -262,7 +262,7 @@
     <string name="fox_current_location">Current location</string>
     <string name="fox_change">Change</string>
     <string name="fox_start_failed">FOX did not start. Tap to try again.</string>
-    <string name="fox_server_search">Search countries</string>
+    <string name="fox_server_search">Search country or city…</string>
     <string name="fox_ping_all">Test latency</string>
     <string name="fox_ping_running">Testing…</string>
     <string name="fox_no_results">No country found.</string>
@@ -292,4 +292,48 @@
     <string name="fox_done">Done</string>
     <string name="fox_set_password">Set a password</string>
     <string name="fox_sign_in_no_account_hint">Check the email, or create a free Firefox Account with it on Mozilla\'s site, confirm it from your inbox, then add it here.</string>
+    <!-- v2.9.0 Fox redesign -->
+    <string name="fox_switcher_aral">ARAL</string>
+    <string name="fox_switcher_fox">FOX</string>
+    <string name="fox_clear_search">Clear search</string>
+    <string name="fox_sort">Sort</string>
+    <string name="fox_sort_ping">Lowest ping</string>
+    <string name="fox_sort_name">Name (A–Z)</string>
+    <string name="fox_sort_recommended">Recommended</string>
+    <string name="fox_servers_count">%1$d locations</string>
+    <string name="fox_usage_used">Used this month</string>
+    <string name="fox_usage_remaining">Remaining</string>
+    <string name="fox_usage_of">of %1$s • %2$d%%</string>
+    <string name="fox_usage_reset">Resets: %1$s</string>
+    <string name="fox_usage_unknown">Usage has not been read from Firefox yet. Tap Refresh.</string>
+    <string name="fox_usage_unlimited">Unlimited data</string>
+    <string name="fox_usage_used_short">%1$s used</string>
+    <string name="fox_usage_left_short">%1$s left</string>
+    <string name="fox_settings_unavailable">FOX settings are not available.</string>
+    <string name="fox_ip_version">IP version</string>
+    <string name="fox_ip_auto">Auto</string>
+    <string name="fox_ip_dual">Both (IPv4 and IPv6)</string>
+    <string name="fox_ip_v6_first">IPv6 first</string>
+    <string name="fox_ip_v4">IPv4 only</string>
+    <string name="fox_ip_v6">IPv6 only</string>
+    <string name="fox_mtu">MTU</string>
+    <string name="fox_mtu_hint">1280 to 9000; empty = default</string>
+    <string name="fox_mtu_invalid">MTU must be between 1280 and 9000.</string>
+    <string name="fox_dns">DNS</string>
+    <string name="fox_dns_preset">DNS servers</string>
+    <string name="fox_dns_system">System</string>
+    <string name="fox_dns_auto">Auto (Cloudflare, Google, Quad9)</string>
+    <string name="fox_dns_custom">Custom</string>
+    <string name="fox_dns_custom_hint">One address per line, e.g. https://1.1.1.1/dns-query</string>
+    <string name="fox_dns_fallback">Fall back to system DNS</string>
+    <string name="fox_routing">Routing</string>
+    <string name="fox_routing_direct">Send local traffic directly</string>
+    <string name="fox_block_ads">Block ads</string>
+    <string name="fox_resolve_domains">Resolve domains on the server</string>
+    <string name="fox_appearance">Appearance</string>
+    <string name="fox_dark_theme">Dark theme</string>
+    <string name="fox_signin_subtitle">Sign in with your Firefox Account</string>
+    <string name="fox_save_done">Saved.</string>
+    <string name="fox_settings_reset_all">Reset all FOX settings</string>
+    <string name="fox_settings_reset_all_done">FOX settings were reset.</string>
 </resources>

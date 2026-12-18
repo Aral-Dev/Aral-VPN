@@ -40,6 +40,7 @@ import com.aral.vpn.R
 import com.aral.vpn.core.UsageRange
 import com.aral.vpn.core.UsageStats
 import com.aral.vpn.core.formatSize
+import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.ui.components.UsageChart
 import com.aral.vpn.ui.components.UsageLegend
@@ -52,7 +53,11 @@ import java.time.LocalDate
  * the ARAL tunnel, per day / week / month, with a clean stacked chart.
  */
 @Composable
-fun UsageScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
+fun UsageScreen(
+    viewModel: AralViewModel,
+    modifier: Modifier = Modifier,
+    onOpenFox: () -> Unit = {}
+) {
     val settings by viewModel.settings.collectAsState()
     val usage by viewModel.usage.collectAsState()
     var rangeIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -91,6 +96,8 @@ fun UsageScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f)
             )
+            AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
+            Spacer(Modifier.width(2.dp))
             ThemeToggle(
                 darkTheme = settings.darkTheme,
                 onToggle = { viewModel.toggleTheme() }

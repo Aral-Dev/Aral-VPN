@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -146,7 +152,11 @@ fun FoxSignInDialog(
         error = null
         if (next.step == "done") {
             password = ""
-            scope.launch(Dispatchers.IO) { FoxManager.refresh() }
+            scope.launch(Dispatchers.IO) {
+                FoxManager.refresh()
+                // Read the new account's monthly quota from Firefox.
+                FoxManager.refreshStaleQuotas()
+            }
             onDone()
         }
     }
@@ -258,31 +268,65 @@ fun FoxSignInDialog(
 
     Dialog(
         onDismissRequest = { close() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            tonalElevation = 4.dp,
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            ),
+            tonalElevation = 3.dp,
+            shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .padding(18.dp)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = when {
-                            current == null -> stringResource(R.string.fox_add_account)
-                            current.email.isNotBlank() -> current.email
-                            else -> stringResource(R.string.fox_login_title)
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (current == null) stringResource(R.string.fox_login_title)
+                            else stringResource(R.string.fox_signin_working_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (current != null && current.email.isNotBlank()) current.email
+                            else stringResource(R.string.fox_signin_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     IconButton(onClick = { close() }) {
                         Icon(
                             Icons.Filled.Close,
@@ -307,6 +351,7 @@ fun FoxSignInDialog(
                         label = { Text(stringResource(R.string.fox_email)) },
                         singleLine = true,
                         enabled = !sending && checking == null,
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -319,6 +364,7 @@ fun FoxSignInDialog(
                         visualTransformation =
                             if (showPassword) VisualTransformation.None
                             else PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         keyboardActions = KeyboardActions(onDone = { start() }),
                         trailingIcon = {
@@ -363,34 +409,55 @@ fun FoxSignInDialog(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Button(
+                        onClick = { start() },
+                        enabled = !sending && checking == null,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
                     ) {
-                        TextButton(
-                            onClick = { showBrowser = true },
-                            enabled = !sending && checking == null
-                        ) {
-                            Text(stringResource(R.string.fox_browser_signin))
+                        if (sending || checking != null) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
                         }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { close() }) {
-                            Text(stringResource(R.string.fox_cancel))
-                        }
-                        Button(
-                            onClick = { start() },
-                            enabled = !sending && checking == null
-                        ) {
-                            if (sending || checking != null) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(stringResource(R.string.fox_login))
-                        }
+                        Text(
+                            text = stringResource(
+                                if (sending || checking != null) R.string.fox_signin_working
+                                else R.string.fox_login
+                            ),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showBrowser = true },
+                        enabled = !sending && checking == null,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.fox_browser_signin),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = { close() },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(stringResource(R.string.fox_cancel))
                     }
                 } else {
                     val done = current.step == "done"
@@ -463,6 +530,7 @@ fun FoxSignInDialog(
                             },
                             singleLine = true,
                             enabled = !sending,
+                            shape = RoundedCornerShape(14.dp),
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = if (numericCode) KeyboardType.Number
                                 else KeyboardType.Text
@@ -479,63 +547,92 @@ fun FoxSignInDialog(
                         message?.let { ErrorBox(it) }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (done) {
-                            Spacer(Modifier.weight(1f))
-                            Button(onClick = { close() }) {
-                                Text(stringResource(R.string.fox_done))
-                            }
-                        } else {
-                            TextButton(onClick = { close() }) {
-                                Text(
-                                    stringResource(
-                                        if (failed) R.string.fox_close else R.string.fox_cancel
-                                    )
+                    if (done) {
+                        Button(
+                            onClick = { close() },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Text(stringResource(R.string.fox_done))
+                        }
+                    } else {
+                        if (failed && current.errorCode == "no_password") {
+                            Button(
+                                onClick = { openUrl(SET_PASSWORD_URL) },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.fox_set_password))
                             }
-                            Spacer(Modifier.weight(1f))
-                            when {
-                                failed && current.errorCode == "no_password" -> Button(
-                                    onClick = { openUrl(SET_PASSWORD_URL) }
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                        } else if (failed) {
+                            Button(
+                                onClick = { restart() },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Text(stringResource(R.string.fox_retry))
+                            }
+                        } else if (current.needsAnswer) {
+                            Button(
+                                onClick = { submitAnswer() },
+                                enabled = !sending && answer.isNotBlank(),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                if (sending) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.fox_set_password))
+                                    Spacer(Modifier.width(8.dp))
                                 }
-                                failed -> Button(onClick = { restart() }) {
-                                    Text(stringResource(R.string.fox_retry))
-                                }
-                                current.needsAnswer -> Button(
-                                    onClick = { submitAnswer() },
-                                    enabled = !sending && answer.isNotBlank()
-                                ) {
-                                    if (sending) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text(stringResource(R.string.fox_continue))
-                                }
+                                Text(stringResource(R.string.fox_confirm))
                             }
                         }
-                    }
-
-                    if (failed && (current.errorCode == "blocked" || current.errorCode == "token_blocked")) {
+                        if (failed && (current.errorCode == "blocked" || current.errorCode == "token_blocked")) {
+                            OutlinedButton(
+                                onClick = { showBrowser = true },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.fox_browser_signin),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         TextButton(
-                            onClick = { showBrowser = true },
-                            modifier = Modifier.align(Alignment.Start)
+                            onClick = { close() },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
                         ) {
-                            Text(stringResource(R.string.fox_browser_signin))
+                            Text(
+                                stringResource(
+                                    if (failed) R.string.fox_close else R.string.fox_cancel
+                                )
+                            )
                         }
                     }
                 }

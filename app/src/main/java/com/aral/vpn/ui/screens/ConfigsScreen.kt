@@ -81,6 +81,7 @@ import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.core.UserSubscription
 import com.aral.vpn.ui.components.ConfigCard
+import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
 
@@ -103,7 +104,11 @@ private const val PUBLIC_GROUP_ID = "public"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
+fun ConfigsScreen(
+    viewModel: AralViewModel,
+    modifier: Modifier = Modifier,
+    onOpenFox: () -> Unit = {}
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val profiles by viewModel.profiles.collectAsState()
@@ -266,6 +271,8 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+                AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
+                Spacer(Modifier.width(2.dp))
                 ThemeToggle(
                     darkTheme = settings.darkTheme,
                     onToggle = { viewModel.toggleTheme() }

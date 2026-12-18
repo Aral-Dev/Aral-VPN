@@ -69,6 +69,7 @@ import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
@@ -81,7 +82,11 @@ private const val WEBSITE_URL = "https://aral.kdns.fr"
 private const val TELEGRAM_URL = "https://t.me/AralDev"
 
 @Composable
-fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
+fun SettingsScreen(
+    viewModel: AralViewModel,
+    modifier: Modifier = Modifier,
+    onOpenFox: () -> Unit = {}
+) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val sitePings by viewModel.sitePings.collectAsState()
@@ -111,6 +116,8 @@ fun SettingsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f)
             )
+            AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
+            Spacer(Modifier.width(2.dp))
             ThemeToggle(
                 darkTheme = settings.darkTheme,
                 onToggle = { viewModel.toggleTheme() }

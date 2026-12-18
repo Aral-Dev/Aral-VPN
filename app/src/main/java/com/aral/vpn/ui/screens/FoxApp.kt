@@ -6,11 +6,16 @@ import android.net.VpnService
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,28 +27,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,7 +66,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,11 +87,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,14 +108,22 @@ import com.aral.vpn.fox.FoxLocation
 import com.aral.vpn.fox.FoxLogEntry
 import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.fox.FoxState
+import com.aral.vpn.fox.FoxUsage
+import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
+import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.ui.theme.AralSerif
 import com.aral.vpn.ui.theme.PingGreen
+import com.aral.vpn.ui.theme.PingYellow
 import com.aral.vpn.viewmodel.AralViewModel
 import com.aral.vpn.viewmodel.ConnState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Flag emoji for a two-letter country code. */
 private fun flagEmoji(code: String): String {
@@ -117,6 +139,33 @@ private fun durationText(seconds: Long): String {
     val m = (seconds % 3600) / 60
     val s = seconds % 60
     return String.format("%02d:%02d:%02d", h, m, s)
+}
+
+/** Volume in bytes for people, e.g. "12.4 GB" (not a speed). */
+private fun foxBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0"
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024.0 && index < units.lastIndex) {
+        value /= 1024.0
+        index++
+    }
+    return if (index == 0) "$bytes B"
+    else String.format(Locale.US, "%.1f %s", value, units[index])
+}
+
+/** "2026-01-31T…Z" → "2026/01/31"; an unknown format is shown as the date part. */
+private fun resetDateText(iso: String): String {
+    if (iso.isBlank()) return ""
+    val date = runCatching {
+        java.time.OffsetDateTime.parse(iso).toLocalDate()
+    }.getOrNull() ?: runCatching {
+        java.time.LocalDateTime.parse(iso).toLocalDate()
+    }.getOrNull()
+    return if (date != null) {
+        String.format(Locale.US, "%04d/%02d/%02d", date.year, date.monthValue, date.dayOfMonth)
+    } else iso.take(10)
 }
 
 /**
@@ -191,22 +240,31 @@ fun FoxAppScreen(viewModel: AralViewModel, onExit: () -> Unit) {
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            FoxHeader(onExit)
-            Box(Modifier.weight(1f).fillMaxSize()) {
-                when (tab) {
-                    0 -> FoxHomeTab(
-                        viewModel = viewModel,
-                        fox = fox,
-                        connState = connState,
-                        seconds = seconds,
-                        onToggle = { toggleConnection() },
-                        onLogin = { openLogin() },
-                        onOpenServers = { tab = 1 },
-                        onOpenAccounts = { tab = 2 }
-                    )
-                    1 -> FoxServersTab(fox, viewModel)
-                    2 -> FoxAccountsTab(fox, viewModel, onAdd = { openLogin() }, onSignInAgain = { openLogin(it) })
-                    else -> FoxSettingsTab(fox)
+            FoxHeader(viewModel, onExit)
+            Crossfade(
+                targetState = tab,
+                animationSpec = tween(durationMillis = 200),
+                label = "foxTabs",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { current ->
+                Box(Modifier.fillMaxSize()) {
+                    when (current) {
+                        0 -> FoxHomeTab(
+                            viewModel = viewModel,
+                            fox = fox,
+                            connState = connState,
+                            seconds = seconds,
+                            onToggle = { toggleConnection() },
+                            onLogin = { openLogin() },
+                            onOpenServers = { tab = 1 },
+                            onOpenAccounts = { tab = 2 }
+                        )
+                        1 -> FoxServersTab(fox, viewModel)
+                        2 -> FoxAccountsTab(fox, viewModel, onAdd = { openLogin() }, onSignInAgain = { openLogin(it) })
+                        else -> FoxSettingsTab(fox, viewModel)
+                    }
                 }
             }
         }
@@ -221,12 +279,13 @@ fun FoxAppScreen(viewModel: AralViewModel, onExit: () -> Unit) {
 }
 
 @Composable
-private fun FoxHeader(onExit: () -> Unit) {
+private fun FoxHeader(viewModel: AralViewModel, onExit: () -> Unit) {
+    val settings by viewModel.settings.collectAsState()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)
     ) {
         Image(
             painter = painterResource(id = R.drawable.aral_logo),
@@ -247,15 +306,12 @@ private fun FoxHeader(onExit: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        TextButton(onClick = onExit) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.fox_back_aral))
-        }
+        AppSwitcher(foxActive = true, onSelect = { if (!it) onExit() })
+        Spacer(Modifier.width(2.dp))
+        ThemeToggle(
+            darkTheme = settings.darkTheme,
+            onToggle = { viewModel.toggleTheme() }
+        )
     }
 }
 
@@ -368,15 +424,17 @@ private fun FoxHomeTab(
         // Firefox Account card.
         item {
             Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
             ) {
                 if (active == null) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.fox_signed_out),
@@ -392,17 +450,25 @@ private fun FoxHomeTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenAccounts() }
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = active.email,
                                 style = MaterialTheme.typography.titleSmall,
@@ -418,19 +484,59 @@ private fun FoxHomeTab(
                                 )
                             }
                         }
-                        if (active.usedPercent > 0.0) {
-                            LinearProgressIndicator(
-                                progress = { (active.usedPercent / 100.0).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.fox_usage_percent,
-                                    String.format("%.0f", active.usedPercent)
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        val usage = active.usage
+                        if (usage != null) {
+                            if (usage.unlimited) {
+                                LinearProgressIndicator(
+                                    progress = { 1f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                                )
+                                Text(
+                                    text = stringResource(R.string.fox_usage_unlimited),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (usage.limitBytes > 0L) {
+                                val pct = usage.usedPercent
+                                val bar = when {
+                                    pct >= 90.0 -> MaterialTheme.colorScheme.error
+                                    pct >= 70.0 -> PingYellow
+                                    else -> PingGreen
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (pct / 100.0).toFloat() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = bar,
+                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                                )
+                                Row(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.fox_usage_used_short,
+                                            foxBytes(usage.usedBytes)
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.fox_usage_left_short,
+                                            foxBytes(usage.remainingBytes)
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -460,8 +566,10 @@ private fun FoxHomeTab(
         // Current location.
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenServers() }
@@ -503,8 +611,10 @@ private fun FoxHomeTab(
         // Live traffic.
         item {
             Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                )
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -582,20 +692,63 @@ private fun FoxMetric(
 
 // ----------------------------------------------------------------- Servers
 
+/** 0 = lowest ping, 1 = name, 2 = recommended first. */
+private const val SORT_PING = 0
+private const val SORT_NAME = 1
+private const val SORT_RECOMMENDED = 2
+
 @Composable
 private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var testing by remember { mutableStateOf(false) }
+    val pinging by FoxManager.pinging.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var sortMode by rememberSaveable { mutableIntStateOf(SORT_PING) }
     val recommended = stringResource(R.string.fox_recommended)
 
-    val filtered = remember(fox.locations, query) {
+    // Automatic latency test: once when the list has no figures, and again
+    // only after the figures get old (see FoxManager.needsPing).
+    LaunchedEffect(fox.running, fox.locations.size) {
+        if (!fox.running || fox.locations.isEmpty()) return@LaunchedEffect
+        if (FoxManager.needsPing(fox.locations)) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { FoxManager.testLocations() }
+            }
+            result.onFailure {
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
+            }
+        }
+    }
+
+    val filtered = remember(fox.locations, query, sortMode) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) fox.locations
-        else fox.locations.filter {
+        val base = if (q.isEmpty()) fox.locations else fox.locations.filter {
             it.name.lowercase().contains(q) || it.code.lowercase().contains(q) ||
                 it.city.lowercase().contains(q)
+        }
+        when (sortMode) {
+            SORT_NAME -> base.sortedWith(
+                compareBy<FoxLocation> { if (it.recommended) 0 else 1 }
+                    .thenBy { it.name.lowercase() }
+            )
+            SORT_RECOMMENDED -> base.sortedWith(
+                compareBy<FoxLocation> { if (it.recommended) 0 else 1 }
+                    .thenBy { it.name.lowercase() }
+            )
+            else -> base.sortedWith(
+                compareBy<FoxLocation> { loc ->
+                    when {
+                        loc.pingMs > 0 -> 0
+                        loc.pingError.isNotBlank() -> 2
+                        else -> 1
+                    }
+                }
+                    .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
+                    .thenBy { if (it.recommended) 0 else 1 }
+                    .thenBy { it.name.lowercase() }
+            )
         }
     }
 
@@ -606,55 +759,73 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
                 runCatching { FoxManager.setLocation(target) }
             }
             result.onFailure {
-                viewModel.postMessage(FoxManager.branded(it.message ?: context.getString(R.string.fox_failed)))
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
             }
         }
     }
 
     fun testAll() {
-        if (testing) return
-        testing = true
+        if (pinging) return
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { FoxManager.testLocations() }
             }
-            testing = false
             result.onFailure {
-                viewModel.postMessage(FoxManager.branded(it.message ?: context.getString(R.string.fox_failed)))
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
             }
         }
     }
 
     Column(Modifier.fillMaxSize()) {
+        // Soft, borderless search field + sort + ping, all rounded.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            OutlinedTextField(
+            FoxSearchField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text(stringResource(R.string.fox_server_search)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(onClick = { testAll() }, enabled = !testing) {
-                if (testing) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+            FoxSortButton(sortMode) { sortMode = it }
+            FilledTonalIconButton(
+                onClick = { testAll() },
+                enabled = !pinging && fox.running,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.size(48.dp)
+            ) {
+                if (pinging) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 } else {
-                    Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.Speed,
+                        contentDescription = stringResource(R.string.fox_ping_all),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    stringResource(
-                        if (testing) R.string.fox_ping_running else R.string.fox_ping_all
-                    ),
-                    maxLines = 1
-                )
             }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = if (pinging) stringResource(R.string.fox_ping_running)
+                else stringResource(R.string.fox_servers_count, filtered.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (pinging) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         if (filtered.isEmpty()) {
@@ -671,75 +842,228 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(filtered, key = { it.code + "|" + it.recommended + "|" + it.server }) { loc ->
                     val selected = if (loc.recommended) fox.selectedCountry.isBlank()
                     else fox.selectedCountry.equals(loc.code, true)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    val scheme = MaterialTheme.colorScheme
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (selected) scheme.primary.copy(alpha = 0.14f)
+                        else scheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f))
+                        else BorderStroke(1.dp, scheme.outline.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .clickable { selectLocation(loc) }
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            text = if (loc.recommended) "⭐" else flagEmoji(loc.code),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.width(34.dp)
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = if (loc.recommended) recommended else loc.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val sub = buildString {
-                                if (loc.city.isNotBlank() && loc.city != loc.name) append(loc.city)
-                                if (loc.server.isNotBlank()) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append(loc.code)
-                                    append(" ")
-                                    append(loc.server.substringBefore(":443"))
-                                }
-                            }
-                            if (sub.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surface.copy(alpha = 0.7f)),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = if (loc.recommended) "⭐" else flagEmoji(loc.code),
+                                    fontSize = 18.sp
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (loc.recommended) recommended else loc.name,
+                                    style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val sub = buildString {
+                                    if (loc.city.isNotBlank() && loc.city != loc.name) append(loc.city)
+                                    if (loc.server.isNotBlank()) {
+                                        if (isNotEmpty()) append(" • ")
+                                        append(loc.code)
+                                        append(" ")
+                                        append(loc.server.substringBefore(":443"))
+                                    }
+                                }
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (loc.pingMs > 0) {
+                                val pingColor = when {
+                                    loc.pingMs < 150 -> PingGreen
+                                    loc.pingMs < 400 -> scheme.primary
+                                    else -> scheme.error
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = pingColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${loc.pingMs} ms",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = pingColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            } else if (loc.pingError.isNotBlank()) {
+                                Text(
+                                    text = "—",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        if (loc.pingMs > 0) {
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoxSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Text,
+            imeAction = ImeAction.Search
+        ),
+        keyboardActions = KeyboardActions(onSearch = {}),
+        modifier = modifier,
+        decorationBox = { inner ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.3f))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(start = 12.dp, end = 2.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
                             Text(
-                                text = "${loc.pingMs} ms",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = FontFamily.Monospace
-                                ),
-                                color = when {
-                                    loc.pingMs < 150 -> PingGreen
-                                    loc.pingMs < 400 -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.error
-                                }
+                                text = stringResource(R.string.fox_server_search),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.width(6.dp))
                         }
-                        if (selected) {
+                        inner()
+                    }
+                    if (value.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onValueChange("") },
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.fox_clear_search),
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
+            }
+        }
+    )
+}
+
+@Composable
+private fun FoxSortButton(selected: Int, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Box {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = scheme.surfaceVariant.copy(alpha = 0.6f),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.3f)),
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { open = true }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Filled.SwapVert,
+                    contentDescription = stringResource(R.string.fox_sort),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                SORT_PING to R.string.fox_sort_ping,
+                SORT_NAME to R.string.fox_sort_name,
+                SORT_RECOMMENDED to R.string.fox_sort_recommended
+            ).forEach { (mode, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label), style = MaterialTheme.typography.bodyMedium) },
+                    trailingIcon = {
+                        if (selected == mode) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        open = false
+                        onSelect(mode)
+                    }
+                )
             }
         }
     }
@@ -758,11 +1082,22 @@ private fun FoxAccountsTab(
     val scope = rememberCoroutineScope()
     var confirmRemove by remember { mutableStateOf<FoxAccount?>(null) }
 
+    // A quota figure a day old or more is read again from Firefox when the
+    // accounts list opens (the same rule as the reference app).
+    LaunchedEffect(fox.running, fox.accounts.size) {
+        if (!fox.running || fox.accounts.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching { FoxManager.refreshStaleQuotas() }
+        }
+    }
+
     fun run(action: suspend () -> Unit) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { action() } }
             result.onFailure {
-                viewModel.postMessage(FoxManager.branded(it.message ?: context.getString(R.string.fox_failed)))
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
             }
         }
     }
@@ -811,18 +1146,33 @@ private fun FoxAccountsTab(
             ) {
                 items(fox.accounts, key = { it.id }) { acc ->
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                         )
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = acc.email,
@@ -831,7 +1181,8 @@ private fun FoxAccountsTab(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val activeLabel = stringResource(R.string.fox_account_active)
-                                    val info = if (acc.active) activeLabel else acc.status
+                                    val info = if (acc.active) activeLabel
+                                    else acc.reason.ifBlank { acc.status }
                                     Text(
                                         text = info.ifBlank { "-" },
                                         style = MaterialTheme.typography.labelSmall,
@@ -854,24 +1205,11 @@ private fun FoxAccountsTab(
                                 }
                             }
 
-                            if (acc.usedPercent > 0.0) {
-                                LinearProgressIndicator(
-                                    progress = { (acc.usedPercent / 100.0).toFloat().coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.fox_usage_percent,
-                                        String.format("%.0f", acc.usedPercent)
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            FoxUsageBlock(acc.usage, acc.usedPercent)
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 if (!acc.active) {
                                     TextButton(onClick = {
@@ -920,170 +1258,566 @@ private fun FoxAccountsTab(
     }
 }
 
+/** Quota bar with used / remaining / reset date for one Firefox Account. */
+@Composable
+private fun FoxUsageBlock(
+    usage: FoxUsage?,
+    fallbackPercent: Double,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        when {
+            usage == null -> Text(
+                text = stringResource(R.string.fox_usage_unknown),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant
+            )
+            usage.unlimited -> {
+                LinearProgressIndicator(
+                    progress = { 1f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = scheme.primary,
+                    trackColor = scheme.surface.copy(alpha = 0.6f)
+                )
+                Text(
+                    text = stringResource(R.string.fox_usage_unlimited),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+            usage.limitBytes > 0L -> {
+                val pct = (if (usage.usedPercent > 0.0) usage.usedPercent else fallbackPercent)
+                    .coerceIn(0.0, 100.0)
+                val bar = when {
+                    pct >= 90.0 -> scheme.error
+                    pct >= 70.0 -> PingYellow
+                    else -> PingGreen
+                }
+                LinearProgressIndicator(
+                    progress = { (pct / 100.0).toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = bar,
+                    trackColor = scheme.surface.copy(alpha = 0.6f)
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.fox_usage_used),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = foxBytes(usage.usedBytes),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = scheme.onSurface
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = stringResource(R.string.fox_usage_remaining),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = foxBytes(usage.remainingBytes),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = bar
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.fox_usage_of,
+                            foxBytes(usage.limitBytes),
+                            pct.roundToInt()
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (usage.resetAt.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.fox_usage_reset,
+                                resetDateText(usage.resetAt)
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            else -> Text(
+                text = stringResource(R.string.fox_usage_unknown),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Settings
 
+private const val ADS_RULE = "geosite:category-ads-all"
+
+private val FOX_DNS_PRESETS: List<Pair<String, List<String>>> = listOf(
+    "system" to emptyList(),
+    "auto" to listOf(
+        "https://1.1.1.1/dns-query",
+        "https://8.8.8.8/dns-query",
+        "https://9.9.9.9/dns-query"
+    ),
+    "cloudflare" to listOf("https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"),
+    "google" to listOf("https://8.8.8.8/dns-query", "https://8.8.4.4/dns-query"),
+    "quad9" to listOf("https://9.9.9.9/dns-query", "https://149.112.112.112/dns-query"),
+    "cloudflare_dot" to listOf("tls://1.1.1.1", "tls://1.0.0.1")
+)
+
+private fun getJsonPath(cfg: JSONObject?, path: List<String>): Any? {
+    var cur: JSONObject = cfg ?: return null
+    for (i in 0 until path.size - 1) {
+        cur = cur.optJSONObject(path[i]) ?: return null
+    }
+    val value = cur.opt(path.last()) ?: return null
+    return if (value == JSONObject.NULL) null else value
+}
+
+private fun strAt(cfg: JSONObject?, path: List<String>, def: String = ""): String =
+    (getJsonPath(cfg, path) as? String)?.takeIf { it.isNotBlank() } ?: def
+
+private fun boolAt(cfg: JSONObject?, path: List<String>, def: Boolean = false): Boolean =
+    getJsonPath(cfg, path) as? Boolean ?: def
+
+private fun listAt(cfg: JSONObject?, path: List<String>): List<String> {
+    val arr = getJsonPath(cfg, path) as? JSONArray ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+}
+
+private fun setJsonPath(root: JSONObject, path: List<String>, value: Any?) {
+    var cur = root
+    for (i in 0 until path.size - 1) {
+        cur = cur.optJSONObject(path[i]) ?: JSONObject().also { cur.put(path[i], it) }
+    }
+    val key = path.last()
+    if (value == null) cur.remove(key) else cur.put(key, value)
+}
+
 @Composable
-private fun FoxSettingsTab(fox: FoxState) {
+private fun FoxSettingsTab(fox: FoxState, viewModel: AralViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var transport by remember { mutableStateOf("h2") }
+    var config by remember { mutableStateOf<JSONObject?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
+    var customDns by remember { mutableStateOf(false) }
+    var mtuText by remember(config) {
+        mutableStateOf(
+            ((getJsonPath(config, listOf("tun", "mtu")) as? Number)?.toInt() ?: 0)
+                .takeIf { it > 0 }?.toString().orEmpty()
+        )
+    }
+    var dnsText by remember(config) {
+        mutableStateOf(listAt(config, listOf("dns", "servers")).joinToString("\n"))
+    }
 
     fun load() {
         scope.launch {
             val cfg = withContext(Dispatchers.IO) {
                 runCatching { FoxManager.coreConfig() }.getOrNull()
             }
-            if (cfg != null) {
-                transport = cfg.optJSONObject("proxy")?.optString("transport")
-                    ?.takeIf { it.isNotBlank() } ?: "h2"
-            }
+            config = cfg
             loaded = true
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(fox.running) { load() }
 
-    fun saveTransport(value: String) {
-        if (saving || value == transport) return
+    fun save(
+        updates: List<Pair<List<String>, Any?>>,
+        done: ((JSONObject) -> Unit)? = null
+    ) {
+        if (saving) return
         saving = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val cfg = FoxManager.coreConfig()
-                    cfg.optJSONObject("proxy")?.put("transport", value)
+                    for ((path, value) in updates) setJsonPath(cfg, path, value)
                     FoxManager.saveCoreConfig(cfg)
+                    cfg
                 }
             }
             saving = false
-            result.onSuccess {
-                transport = value
+            result.onSuccess { cfg ->
+                config = cfg
+                done?.invoke(cfg)
+            }.onFailure {
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
             }
         }
     }
 
-    fun resetSettings() {
+    fun resetAll() {
         if (saving) return
         saving = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { FoxManager.resetCoreSettings() }
+                runCatching {
+                    FoxManager.resetCoreSettings()
+                    FoxManager.coreConfig()
+                }
             }
             saving = false
-            result.onSuccess {
-                load()
+            result.onSuccess { cfg ->
+                config = cfg
+                customDns = false
+                viewModel.postMessage(context.getString(R.string.fox_settings_reset_all_done))
+            }.onFailure {
+                viewModel.postMessage(
+                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
+                )
             }
         }
     }
 
-    val transports = listOf(
-        "h2" to R.string.fox_transport_h2,
-        "h3" to R.string.fox_transport_h3,
-        "h1" to R.string.fox_transport_h1
+    val cfg = config
+    val editable = !saving && cfg != null
+    val transport = strAt(cfg, listOf("proxy", "transport"), "h2")
+        .takeIf { it == "h1" || it == "h2" || it == "h3" } ?: "h2"
+    val ipVersion = strAt(cfg, listOf("proxy", "ip_version"), "auto").let { v ->
+        if (v in listOf("auto", "dual", "ipv6_first", "ipv4", "ipv6")) v else "auto"
+    }
+    val dnsPreset = if (customDns) "custom" else currentDnsPreset(cfg)
+    val blockAds = listAt(cfg, listOf("routing", "block")).any { it.trim().equals(ADS_RULE, true) }
+    val routingOn = boolAt(cfg, listOf("routing", "enabled"), true)
+    val resolveDomains = boolAt(cfg, listOf("routing", "resolve_domains"), false)
+    val dnsFallback = boolAt(cfg, listOf("dns", "fallback_to_system"), false)
+
+    val transportOptions = listOf(
+        "h1" to stringResource(R.string.fox_transport_h1),
+        "h2" to stringResource(R.string.fox_transport_h2),
+        "h3" to stringResource(R.string.fox_transport_h3)
     )
+    val transportLabel = transportOptions.firstOrNull { it.first == transport }?.second.orEmpty()
+    val ipOptions = listOf(
+        "auto" to stringResource(R.string.fox_ip_auto),
+        "dual" to stringResource(R.string.fox_ip_dual),
+        "ipv6_first" to stringResource(R.string.fox_ip_v6_first),
+        "ipv4" to stringResource(R.string.fox_ip_v4),
+        "ipv6" to stringResource(R.string.fox_ip_v6)
+    )
+    val ipLabel = ipOptions.firstOrNull { it.first == ipVersion }?.second.orEmpty()
+    val dnsOptions = listOf(
+        "system" to stringResource(R.string.fox_dns_system),
+        "auto" to stringResource(R.string.fox_dns_auto),
+        "cloudflare" to "Cloudflare",
+        "google" to "Google",
+        "quad9" to "Quad9",
+        "cloudflare_dot" to "Cloudflare (DoT)",
+        "custom" to stringResource(R.string.fox_dns_custom)
+    )
+    val dnsLabel = dnsOptions.firstOrNull { it.first == dnsPreset }?.second.orEmpty()
+    val saveDone: (JSONObject) -> Unit = {
+        viewModel.postMessage(context.getString(R.string.fox_save_done))
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            Text(
-                text = stringResource(R.string.fox_settings_connection),
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text(
-                        text = stringResource(R.string.fox_transport),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                    transports.forEach { (value, label) ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !saving) { saveTransport(value) }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            RadioButton(
-                                selected = transport == value,
-                                onClick = { saveTransport(value) },
-                                enabled = !saving
-                            )
-                            Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+        if (!loaded) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                }
+            }
+        } else if (cfg == null) {
+            item {
+                FoxCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.fox_settings_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = { load() }) {
+                            Text(stringResource(R.string.fox_retry))
                         }
                     }
+                }
+            }
+        } else {
+            // -------------------------------------------------- Connection
+            item { FoxSectionTitle(stringResource(R.string.fox_settings_connection)) }
+            item {
+                FoxCard {
+                    FoxChoiceRow(
+                        label = stringResource(R.string.fox_transport),
+                        selected = transport,
+                        valueText = transportLabel,
+                        options = transportOptions,
+                        enabled = editable,
+                        onSelect = { value ->
+                            save(listOf(listOf("proxy", "transport") to value), saveDone)
+                        }
+                    )
+                    FoxRowDivider()
+                    FoxChoiceRow(
+                        label = stringResource(R.string.fox_ip_version),
+                        selected = ipVersion,
+                        valueText = ipLabel,
+                        options = ipOptions,
+                        enabled = editable,
+                        onSelect = { value ->
+                            save(listOf(listOf("proxy", "ip_version") to value), saveDone)
+                        }
+                    )
+                    FoxRowDivider()
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = mtuText,
+                                onValueChange = { input ->
+                                    mtuText = input.filter { it.isDigit() }.take(4)
+                                },
+                                label = { Text(stringResource(R.string.fox_mtu)) },
+                                singleLine = true,
+                                enabled = editable,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val text = mtuText.trim()
+                                    val value = text.toIntOrNull()
+                                    if (text.isNotEmpty() && (value == null || value !in 1280..9000)) {
+                                        viewModel.postMessage(
+                                            context.getString(R.string.fox_mtu_invalid)
+                                        )
+                                        return@Button
+                                    }
+                                    save(listOf(listOf("tun", "mtu") to (value ?: 0)), saveDone)
+                                },
+                                enabled = editable
+                            ) {
+                                Text(stringResource(R.string.save))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.fox_mtu_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // --------------------------------------------------------- DNS
+            item { FoxSectionTitle(stringResource(R.string.fox_dns)) }
+            item {
+                FoxCard {
+                    FoxChoiceRow(
+                        label = stringResource(R.string.fox_dns_preset),
+                        selected = dnsPreset,
+                        valueText = dnsLabel,
+                        options = dnsOptions,
+                        enabled = editable,
+                        onSelect = { value ->
+                            if (value == "custom") {
+                                customDns = true
+                            } else {
+                                customDns = false
+                                val servers = FOX_DNS_PRESETS
+                                    .firstOrNull { it.first == value }?.second.orEmpty()
+                                save(
+                                    listOf(listOf("dns", "servers") to JSONArray(servers)),
+                                    saveDone
+                                )
+                            }
+                        }
+                    )
+                    if (dnsPreset == "custom") {
+                        FoxRowDivider()
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = dnsText,
+                                onValueChange = { dnsText = it },
+                                label = { Text(stringResource(R.string.fox_dns_custom)) },
+                                enabled = editable,
+                                minLines = 3,
+                                maxLines = 6,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    val servers = dnsText
+                                        .split('\n', ',')
+                                        .map { it.trim() }
+                                        .filter { it.isNotEmpty() }
+                                    save(
+                                        listOf(listOf("dns", "servers") to JSONArray(servers)),
+                                        saveDone
+                                    )
+                                },
+                                enabled = editable,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(stringResource(R.string.save))
+                            }
+                        }
+                    }
+                    FoxRowDivider()
+                    FoxSwitchRow(
+                        label = stringResource(R.string.fox_dns_fallback),
+                        checked = dnsFallback,
+                        enabled = editable,
+                        onChange = { value ->
+                            save(listOf(listOf("dns", "fallback_to_system") to value), saveDone)
+                        }
+                    )
+                }
+            }
+
+            // ----------------------------------------------------- Routing
+            item { FoxSectionTitle(stringResource(R.string.fox_routing)) }
+            item {
+                FoxCard {
+                    FoxSwitchRow(
+                        label = stringResource(R.string.fox_routing_direct),
+                        checked = routingOn,
+                        enabled = editable,
+                        onChange = { value ->
+                            save(listOf(listOf("routing", "enabled") to value), saveDone)
+                        }
+                    )
+                    FoxRowDivider()
+                    FoxSwitchRow(
+                        label = stringResource(R.string.fox_block_ads),
+                        checked = blockAds,
+                        enabled = editable,
+                        onChange = { value ->
+                            val rules = listAt(cfg, listOf("routing", "block"))
+                                .filter { !it.trim().equals(ADS_RULE, true) }
+                                .toMutableList()
+                            if (value) rules += ADS_RULE
+                            save(
+                                listOf(listOf("routing", "block") to JSONArray(rules)),
+                                saveDone
+                            )
+                        }
+                    )
+                    FoxRowDivider()
+                    FoxSwitchRow(
+                        label = stringResource(R.string.fox_resolve_domains),
+                        checked = resolveDomains,
+                        enabled = editable,
+                        onChange = { value ->
+                            save(
+                                listOf(listOf("routing", "resolve_domains") to value),
+                                saveDone
+                            )
+                        }
+                    )
+                }
+            }
+
+            // -------------------------------------------------- Appearance
+            item { FoxSectionTitle(stringResource(R.string.fox_appearance)) }
+            item {
+                FoxCard {
+                    FoxSwitchRow(
+                        label = stringResource(R.string.fox_dark_theme),
+                        checked = settings.darkTheme,
+                        onChange = { viewModel.toggleTheme() }
+                    )
+                }
+            }
+        }
+
+        // ------------------------------------------------------- Logs + reset
+        item { FoxSectionTitle(stringResource(R.string.fox_tab_settings)) }
+        item {
+            FoxCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showLogs = true }
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.fox_logs),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null)
                 }
             }
         }
         item {
             OutlinedButton(
-                onClick = { resetSettings() },
-                enabled = !saving && loaded,
+                onClick = { resetAll() },
+                enabled = editable,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (saving) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(stringResource(R.string.fox_settings_reset))
+                Text(stringResource(R.string.fox_settings_reset_all))
             }
         }
 
+        // ----------------------------------------------------------- About
+        item { FoxSectionTitle(stringResource(R.string.fox_about)) }
         item {
-            Text(
-                text = stringResource(R.string.fox_tab_settings),
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showLogs = true }
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.fox_logs),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(Icons.Filled.ChevronRight, contentDescription = null)
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = stringResource(R.string.fox_about),
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
+            FoxCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
@@ -1097,7 +1831,8 @@ private fun FoxSettingsTab(fox: FoxState) {
                     )
                     if (fox.running) {
                         Text(
-                            text = stringResource(R.string.fox_recommended) + ": " + fox.locationName.ifBlank { "-" },
+                            text = stringResource(R.string.fox_recommended) + ": " +
+                                fox.locationName.ifBlank { "-" },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1109,6 +1844,137 @@ private fun FoxSettingsTab(fox: FoxState) {
 
     if (showLogs) {
         FoxLogsDialog(onDismiss = { showLogs = false })
+    }
+}
+
+private fun currentDnsPreset(cfg: JSONObject?): String {
+    val list = listAt(cfg, listOf("dns", "servers"))
+    return FOX_DNS_PRESETS.firstOrNull { it.second == list }?.first ?: "custom"
+}
+
+@Composable
+private fun FoxSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp)
+    )
+}
+
+@Composable
+private fun FoxCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun FoxRowDivider() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .height(1.dp)
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    )
+}
+
+@Composable
+private fun FoxSwitchRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun FoxChoiceRow(
+    label: String,
+    selected: String,
+    valueText: String,
+    options: List<Pair<String, String>>,
+    enabled: Boolean = true,
+    onSelect: (String) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled) { open = true }
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) scheme.primary else scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(20.dp)
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (value, text) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(text, style = MaterialTheme.typography.bodyMedium)
+                    },
+                    trailingIcon = {
+                        if (value == selected) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        open = false
+                        onSelect(value)
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -1184,4 +2050,3 @@ private fun FoxLogsDialog(onDismiss: () -> Unit) {
         }
     }
 }
-

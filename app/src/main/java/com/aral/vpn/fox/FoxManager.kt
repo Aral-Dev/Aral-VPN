@@ -16,6 +16,23 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
 
+/** Monthly quota state of a Firefox Account (GET /api/accounts, usage object). */
+data class FoxUsage(
+    val unlimited: Boolean = false,
+    val limitBytes: Long = 0L,
+    val remainingBytes: Long = 0L,
+    val resetAt: String = "",
+    val checkedAt: String = ""
+) {
+    val usedBytes: Long
+        get() = if (unlimited || limitBytes <= 0L) 0L
+        else (limitBytes - remainingBytes).coerceAtLeast(0L)
+
+    val usedPercent: Double
+        get() = if (unlimited || limitBytes <= 0L) 0.0
+        else (usedBytes * 100.0 / limitBytes).coerceIn(0.0, 100.0)
+}
+
 /** One Firefox Account stored by the bundled Firefox VPN ("Fox") core. */
 data class FoxAccount(
     val id: String,
@@ -24,7 +41,9 @@ data class FoxAccount(
     val active: Boolean,
     val usedPercent: Double,
     val hasPassword: Boolean,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val usage: FoxUsage? = null,
+    val reason: String = ""
 )
 
 /** One Mozilla/Fastly exit location from GET /api/locations. */
@@ -123,6 +142,13 @@ object FoxManager {
 
     private val _state = MutableStateFlow(FoxState())
     val state: StateFlow<FoxState> = _state.asStateFlow()
+
+    private val _pinging = MutableStateFlow(false)
+    val pinging: StateFlow<Boolean> = _pinging.asStateFlow()
+
+    /** When the last full latency test finished (0 = never in this session). */
+    @Volatile var lastPingAt: Long = 0L
+        private set
 
     @Volatile private var process: Process? = null
     @Volatile private var token: String? = null
@@ -341,7 +367,17 @@ object FoxManager {
                     active = a.optBoolean("active"),
                     usedPercent = a.optDouble("used_percent", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     hasPassword = a.optBoolean("has_password"),
-                    enabled = a.optBoolean("enabled", true)
+                    enabled = a.optBoolean("enabled", true),
+                    usage = a.optJSONObject("usage")?.let { u ->
+                        FoxUsage(
+                            unlimited = u.optBoolean("unlimited"),
+                            limitBytes = u.optLong("limit_bytes"),
+                            remainingBytes = u.optLong("remaining_bytes"),
+                            resetAt = u.optString("reset_at"),
+                            checkedAt = u.optString("checked_at")
+                        )
+                    },
+                    reason = a.optString("reason")
                 )
             }
 
@@ -472,6 +508,34 @@ object FoxManager {
         refresh()
     }
 
+    /**
+     * Reads the quota again from Firefox for every account whose figure is
+     * unknown or older than [maxAgeMs] (a day by default, the same as the
+     * reference app). Blocking: call it from a background thread.
+     */
+    fun refreshStaleQuotas(maxAgeMs: Long = 24L * 60L * 60L * 1000L) {
+        if (token == null) return
+        val now = System.currentTimeMillis()
+        val stale = _state.value.accounts.filter { acc ->
+            val checked = acc.usage?.checkedAt.orEmpty()
+            if (checked.isBlank()) return@filter true
+            val at = runCatching {
+                java.time.OffsetDateTime.parse(checked).toInstant().toEpochMilli()
+            }.getOrNull() ?: return@filter true
+            now - at > maxAgeMs
+        }
+        if (stale.isEmpty()) return
+        var changed = false
+        for (acc in stale) {
+            val ok = runCatching {
+                request("POST", "/api/accounts/${acc.id}/refresh", JSONObject())
+                true
+            }.getOrDefault(false)
+            changed = changed || ok
+        }
+        if (changed) refresh()
+    }
+
     /** Selects a Mozilla location; "" is the recommended location. */
     fun setLocation(country: String) {
         request("POST", "/api/location", JSONObject().put("country", country))
@@ -479,16 +543,39 @@ object FoxManager {
     }
 
     /**
-     * Measures the latency of every location. Blocking; can take a minute.
-     * The results land in [state] through [refresh].
+     * True when the server list has no latency figures yet or the last test
+     * is older than [maxAgeMs]. Keeps the automatic test from running every
+     * time the Servers tab opens.
      */
-    fun testLocations() {
-        request(
-            "POST", "/api/locations/ping",
-            JSONObject().put("fresh", true),
-            slowHttp
-        )
-        refresh()
+    fun needsPing(locations: List<FoxLocation>, maxAgeMs: Long = 15L * 60L * 1000L): Boolean {
+        if (locations.isEmpty()) return false
+        val hasFigures = locations.any { it.pingMs > 0 || it.pingError.isNotBlank() }
+        if (!hasFigures) return true
+        val last = lastPingAt
+        return last == 0L || System.currentTimeMillis() - last > maxAgeMs
+    }
+
+    /**
+     * Measures the latency of every location. Blocking; can take a minute.
+     * The results land in [state] through [refresh]. Returns false when a
+     * test is already running.
+     */
+    @Synchronized
+    fun testLocations(): Boolean {
+        if (_pinging.value) return false
+        _pinging.value = true
+        try {
+            request(
+                "POST", "/api/locations/ping",
+                JSONObject().put("fresh", true),
+                slowHttp
+            )
+            lastPingAt = System.currentTimeMillis()
+            refresh()
+            return true
+        } finally {
+            _pinging.value = false
+        }
     }
 
     // ---------------------------------------------------------------- settings

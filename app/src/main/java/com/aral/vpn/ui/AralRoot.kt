@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -83,22 +84,29 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
             }
         }
 
-        if (showFox) {
-            // FOX: the Firefox VPN as a second app inside ARAL.
-            FoxAppScreen(viewModel, onExit = { showFox = false })
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                bottomBar = { AralBottomBar(selectedTab) { selectedTab = it } }
-            ) { padding ->
-                Crossfade(targetState = selectedTab, label = "tabs") { tab ->
-                    val modifier = Modifier.padding(padding)
-                    when (tab) {
-                        0 -> HomeScreen(viewModel, modifier, onOpenFox = { showFox = true })
-                        1 -> ConfigsScreen(viewModel, modifier)
-                        2 -> UsageScreen(viewModel, modifier)
-                        else -> SettingsScreen(viewModel, modifier)
+        Crossfade(
+            targetState = showFox,
+            animationSpec = tween(durationMillis = 240),
+            label = "apps"
+        ) { fox ->
+            if (fox) {
+                // FOX: the Firefox VPN as a second app inside ARAL.
+                FoxAppScreen(viewModel, onExit = { showFox = false })
+            } else {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    bottomBar = { AralBottomBar(selectedTab) { selectedTab = it } }
+                ) { padding ->
+                    Crossfade(targetState = selectedTab, label = "tabs") { tab ->
+                        val modifier = Modifier.padding(padding)
+                        val openFox = { showFox = true }
+                        when (tab) {
+                            0 -> HomeScreen(viewModel, modifier, onOpenFox = openFox)
+                            1 -> ConfigsScreen(viewModel, modifier, onOpenFox = openFox)
+                            2 -> UsageScreen(viewModel, modifier, onOpenFox = openFox)
+                            else -> SettingsScreen(viewModel, modifier, onOpenFox = openFox)
+                        }
                     }
                 }
             }
