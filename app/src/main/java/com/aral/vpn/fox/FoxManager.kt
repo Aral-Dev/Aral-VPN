@@ -159,6 +159,7 @@ object FoxManager {
             val pb = ProcessBuilder(bin.absolutePath, "-data-dir", dir.absolutePath, "-plain")
             pb.redirectErrorStream(true)
             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            applyAndroidRoots(ctx, dir, pb.environment())
             val p = pb.start()
             process = p
 
@@ -262,6 +263,29 @@ object FoxManager {
         }
         if (changed) {
             file.writeText(root.toString())
+        }
+    }
+
+    /**
+     * Same certificate trust as the reference app's mobile core
+     * (core/mobile/roots.go): the core is a separate Go process, so it gets
+     * Android's system roots and user-added roots through SSL_CERT_DIR, plus
+     * the extra GlobalSign roots in SSL_CERT_FILE. Without this, Go's TLS
+     * check fails with "certificate signed by unknown authority" and sign-in
+     * never reaches Mozilla.
+     */
+    private fun applyAndroidRoots(ctx: Context, dir: File, env: MutableMap<String, String>) {
+        val apex = File("/apex/com.android.conscrypt/cacerts").isDirectory
+        val store = if (apex) "/apex/com.android.conscrypt/cacerts" else "/system/etc/security/cacerts"
+        env["SSL_CERT_DIR"] = store + ":/data/misc/keychain/certs-added"
+        runCatching {
+            val file = File(dir, "extra-roots.pem")
+            if (!file.exists() || file.length() == 0L) {
+                ctx.assets.open("fox-extra-roots.pem").use { ins ->
+                    file.outputStream().use { out -> ins.copyTo(out) }
+                }
+            }
+            env["SSL_CERT_FILE"] = file.absolutePath
         }
     }
 
