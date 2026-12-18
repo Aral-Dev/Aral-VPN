@@ -188,7 +188,7 @@
     <!-- v2.7.3 Fox (Firefox VPN) -->
     <!-- v2.7.4 Fox (Firefox VPN) -->
     <!-- v2.7.5 Fox (Firefox VPN) -->
-    <string name="fox_title">Fox</string>
+    <string name="fox_title">FOX</string>
     <string name="fox_starting">در حال آماده‌سازی Fox…</string>
     <string name="fox_not_running">Fox آماده نیست؛ برای شروع دوباره بزنید.</string>
     <string name="fox_signed_out">برای استفاده، با حساب فایرفاکس وارد شوید</string>
@@ -244,7 +244,52 @@
     <string name="fox_browser_signin">ورود از طریق صفحهٔ فایرفاکس</string>
     <string name="fox_create_account">ساخت حساب فایرفاکس</string>
     <string name="fox_account_active">فعال</string>
-    <string name="fox_no_account">ابتدا یک حساب فایرفاکس در بخش Fox وارد کنید.</string>
+    <string name="fox_no_account">ابتدا در اپ FOX با حساب فایرفاکس وارد شوید.</string>
     <string name="fox_delete_account">حذف حساب</string>
     <string name="fox_failed">اتصال Fox ناموفق بود</string>
+
+    <!-- v2.8.0 FOX sub-app -->
+    <string name="fox_open_hint">وی‌پی‌ان فایرفاکس — اپ دوم داخل ARAL. برای ورود بزنید.</string>
+    <string name="fox_back_aral">ARAL</string>
+    <string name="fox_subtitle">وی‌پی‌ان فایرفاکس</string>
+    <string name="fox_tab_home">خانه</string>
+    <string name="fox_tab_servers">سرورها</string>
+    <string name="fox_tab_accounts">حساب‌ها</string>
+    <string name="fox_tab_settings">تنظیمات</string>
+    <string name="fox_time">مدت</string>
+    <string name="fox_connected_to">متصل از طریق FOX</string>
+    <string name="fox_disconnected">متصل نیست</string>
+    <string name="fox_current_location">لوکیشن فعلی</string>
+    <string name="fox_change">تغییر</string>
+    <string name="fox_start_failed">FOX شروع نشد. برای تلاش دوباره بزنید.</string>
+    <string name="fox_server_search">جستجوی کشور</string>
+    <string name="fox_ping_all">تست تأخیر</string>
+    <string name="fox_ping_running">در حال تست…</string>
+    <string name="fox_no_results">کشوری پیدا نشد.</string>
+    <string name="fox_servers_empty">هنوز لوکیشنی نیست. اول با حساب فایرفاکس وارد شوید.</string>
+    <string name="fox_add_account_short">افزودن</string>
+    <string name="fox_accounts_empty">هنوز حساب فایرفاکسی اضافه نشده است.</string>
+    <string name="fox_usage_percent">%1$s٪ از سهمیه استفاده شد</string>
+    <string name="fox_activate">استفاده</string>
+    <string name="fox_refresh_account">به‌روزرسانی</string>
+    <string name="fox_signin_again">ورود دوباره</string>
+    <string name="fox_delete_account_confirm">حساب %1$s حذف شود؟</string>
+    <string name="fox_settings_connection">اتصال</string>
+    <string name="fox_transport">پروتکل انتقال</string>
+    <string name="fox_transport_h2">HTTP/2 (پیشنهادی)</string>
+    <string name="fox_transport_h3">HTTP/3 (QUIC)</string>
+    <string name="fox_transport_h1">HTTP/1.1</string>
+    <string name="fox_settings_reset">بازنشانی تنظیمات اتصال</string>
+    <string name="fox_settings_reset_done">تنظیمات اتصال بازنشانی شد.</string>
+    <string name="fox_logs">گزارش‌های هسته</string>
+    <string name="fox_logs_title">گزارش‌های FOX</string>
+    <string name="fox_logs_empty">گزارشی نیست.</string>
+    <string name="fox_about">درباره</string>
+    <string name="fox_about_core">FOX هستهٔ متن‌باز Arman VPN (پروانهٔ GPL-3.0) را داخل ARAL اجرا می‌کند.</string>
+    <string name="fox_version">نسخهٔ %1$s</string>
+    <string name="fox_account_ready">حساب آماده است</string>
+    <string name="fox_account_ready_hint">به انتهای فهرست حساب‌ها اضافه شد.</string>
+    <string name="fox_done">انجام شد</string>
+    <string name="fox_set_password">ساختن رمز</string>
+    <string name="fox_sign_in_no_account_hint">ایمیل را بررسی کنید، یا با همین ایمیل یک حساب فایرفاکس رایگان در سایت Mozilla بسازید، آن را از صندوق ایمیل تأیید کنید و بعد اینجا اضافه کنید.</string>
 </resources>

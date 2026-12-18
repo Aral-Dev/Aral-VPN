@@ -319,9 +319,7 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
             }
 
             if (profiles.isEmpty() && subs.isEmpty()) {
-                Column(Modifier.fillMaxSize()) {
-                    FoxSection(viewModel)
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(32.dp)
@@ -354,7 +352,6 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                             Text(stringResource(R.string.public_sub))
                         }
                     }
-                    }
                 }
             } else {
                 LazyColumn(
@@ -362,7 +359,6 @@ fun ConfigsScreen(viewModel: AralViewModel, modifier: Modifier = Modifier) {
                     contentPadding = PaddingValues(bottom = 96.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    item(key = "fox") { FoxSection(viewModel) }
                     items(groups, key = { it.id }) { group ->
                         val expanded = group.id in expandedGroups
                         val sortByPing = group.groupKey in sortedGroups

@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aral.vpn.R
 import com.aral.vpn.ui.screens.ConfigsScreen
+import com.aral.vpn.ui.screens.FoxAppScreen
 import com.aral.vpn.ui.screens.HomeScreen
 import com.aral.vpn.ui.screens.SettingsScreen
 import com.aral.vpn.ui.screens.UsageScreen
@@ -69,28 +71,35 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
 
     AralTheme(darkTheme = settings.darkTheme) {
         var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+        var showFox by rememberSaveable { mutableStateOf(false) }
         val snackbarHostState = remember { SnackbarHostState() }
         val message by viewModel.message.collectAsState()
 
-        LaunchedEffect(message) {
+        LaunchedEffect(message, showFox) {
+            if (showFox) return@LaunchedEffect
             message?.let {
                 snackbarHostState.showSnackbar(it)
                 viewModel.consumeMessage()
             }
         }
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = { AralBottomBar(selectedTab) { selectedTab = it } }
-        ) { padding ->
-            Crossfade(targetState = selectedTab, label = "tabs") { tab ->
-                val modifier = Modifier.padding(padding)
-                when (tab) {
-                    0 -> HomeScreen(viewModel, modifier)
-                    1 -> ConfigsScreen(viewModel, modifier)
-                    2 -> UsageScreen(viewModel, modifier)
-                    else -> SettingsScreen(viewModel, modifier)
+        if (showFox) {
+            // FOX: the Firefox VPN as a second app inside ARAL.
+            FoxAppScreen(viewModel, onExit = { showFox = false })
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = { AralBottomBar(selectedTab) { selectedTab = it } }
+            ) { padding ->
+                Crossfade(targetState = selectedTab, label = "tabs") { tab ->
+                    val modifier = Modifier.padding(padding)
+                    when (tab) {
+                        0 -> HomeScreen(viewModel, modifier, onOpenFox = { showFox = true })
+                        1 -> ConfigsScreen(viewModel, modifier)
+                        2 -> UsageScreen(viewModel, modifier)
+                        else -> SettingsScreen(viewModel, modifier)
+                    }
                 }
             }
         }

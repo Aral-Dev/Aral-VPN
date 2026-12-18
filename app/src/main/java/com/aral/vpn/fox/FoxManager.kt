@@ -23,7 +23,8 @@ data class FoxAccount(
     val status: String,
     val active: Boolean,
     val usedPercent: Double,
-    val hasPassword: Boolean
+    val hasPassword: Boolean,
+    val enabled: Boolean = true
 )
 
 /** One Mozilla/Fastly exit location from GET /api/locations. */
@@ -32,7 +33,16 @@ data class FoxLocation(
     val name: String,
     val city: String,
     val server: String,
-    val recommended: Boolean
+    val recommended: Boolean,
+    val pingMs: Long = 0,
+    val pingError: String = ""
+)
+
+/** One line from the core's log (GET /api/logs). */
+data class FoxLogEntry(
+    val id: Long,
+    val level: String,
+    val message: String
 )
 
 /** A running Firefox Accounts sign-in (POST/GET /api/signin). */
@@ -104,6 +114,11 @@ object FoxManager {
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    // Latency tests talk to every Mozilla location; they can take a while.
+    private val slowHttp = http.newBuilder()
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     private val _state = MutableStateFlow(FoxState())
@@ -209,7 +224,7 @@ object FoxManager {
     }
 
     /** Keeps the core's own wording out of the ARAL UI. */
-    private fun branded(text: String): String = text
+    internal fun branded(text: String): String = text
         .replace("Arman VPN app", "ARAL VPN")
         .replace("Arman VPN", "ARAL VPN")
         .replace("arman-vpn", "ARAL")
@@ -257,7 +272,12 @@ object FoxManager {
 
     // ------------------------------------------------------------------ API
 
-    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        client: OkHttpClient = http
+    ): JSONObject {
         val tk = token ?: error("Fox core is not running")
         val builder = Request.Builder().url(BASE + path).header("X-Local-Token", tk)
         when (method) {
@@ -265,7 +285,7 @@ object FoxManager {
             "DELETE" -> builder.delete()
             else -> builder.method(method, (body?.toString() ?: "{}").toRequestBody(JSON))
         }
-        http.newCall(builder.build()).execute().use { resp ->
+        client.newCall(builder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (!resp.isSuccessful) {
@@ -296,7 +316,8 @@ object FoxManager {
                     status = a.optString("status"),
                     active = a.optBoolean("active"),
                     usedPercent = a.optDouble("used_percent", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    hasPassword = a.optBoolean("has_password")
+                    hasPassword = a.optBoolean("has_password"),
+                    enabled = a.optBoolean("enabled", true)
                 )
             }
 
@@ -309,7 +330,9 @@ object FoxManager {
                     name = l.optString("name"),
                     city = l.optString("city"),
                     server = l.optString("server"),
-                    recommended = l.optBoolean("recommended")
+                    recommended = l.optBoolean("recommended"),
+                    pingMs = l.optLong("ping_ms", 0L),
+                    pingError = l.optString("ping_error")
                 )
             }
 
@@ -356,6 +379,12 @@ object FoxManager {
         captcha = j.optString("captcha"),
         accountId = j.optString("account_id")
     )
+
+    /** Signs an existing account in again with its stored password. */
+    fun startSignInAgain(accountId: String): FoxSignIn =
+        parseSignIn(
+            request("POST", "/api/signin", JSONObject().put("account_id", accountId))
+        )
 
     /** Starts a Firefox Accounts sign-in with the email and password typed in ARAL. */
     fun startSignIn(email: String, password: String): FoxSignIn =
@@ -404,6 +433,11 @@ object FoxManager {
         refresh()
     }
 
+    fun setAccountEnabled(id: String, enabled: Boolean) {
+        request("POST", "/api/accounts/$id/enabled", JSONObject().put("enabled", enabled))
+        refresh()
+    }
+
     fun removeAccount(id: String) {
         request("DELETE", "/api/accounts/$id")
         refresh()
@@ -418,6 +452,51 @@ object FoxManager {
     fun setLocation(country: String) {
         request("POST", "/api/location", JSONObject().put("country", country))
         refresh()
+    }
+
+    /**
+     * Measures the latency of every location. Blocking; can take a minute.
+     * The results land in [state] through [refresh].
+     */
+    fun testLocations() {
+        request(
+            "POST", "/api/locations/ping",
+            JSONObject().put("fresh", true),
+            slowHttp
+        )
+        refresh()
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    /** Reads the core's config (GET /api/settings). */
+    fun coreConfig(): JSONObject =
+        request("GET", "/api/settings").optJSONObject("config") ?: JSONObject()
+
+    /** Saves a modified copy of [coreConfig] back to the core. */
+    fun saveCoreConfig(config: JSONObject) {
+        request("PUT", "/api/settings", JSONObject().put("config", config))
+        refresh()
+    }
+
+    fun resetCoreSettings() {
+        request("POST", "/api/settings/reset", JSONObject())
+        refresh()
+    }
+
+    /** The core's recent log lines. */
+    fun logs(): List<FoxLogEntry> {
+        val arr = request("GET", "/api/logs?after=0").optJSONArray("entries") ?: JSONArray()
+        val out = ArrayList<FoxLogEntry>()
+        for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            out += FoxLogEntry(
+                id = e.optLong("id"),
+                level = e.optString("level"),
+                message = branded(e.optString("message"))
+            )
+        }
+        return out
     }
 
     // -------------------------------------------------------------- connect

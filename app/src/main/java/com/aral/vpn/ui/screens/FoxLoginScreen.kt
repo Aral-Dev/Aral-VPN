@@ -1,5 +1,6 @@
 package com.aral.vpn.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -26,9 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Visibility
@@ -71,6 +75,7 @@ import androidx.webkit.WebViewFeature
 import com.aral.vpn.R
 import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.fox.FoxSignIn
+import com.aral.vpn.ui.theme.PingGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -82,124 +87,147 @@ import org.json.JSONObject
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
+private const val SIGN_UP_URL = "https://accounts.firefox.com/"
+private const val SET_PASSWORD_URL = "https://accounts.firefox.com/reset_password/"
+
 /**
- * ARAL's Firefox Accounts sign-in dialog for Fox. The person types the Firefox
- * Account email and password in the app; the bundled core signs in, and the
- * dialog asks for whatever Mozilla wants next (an email code, an authenticator
- * code, an unblock code or a CAPTCHA), exactly as the reference app does.
+ * Firefox Accounts sign-in for FOX, ported from the reference app's sign-in
+ * dialog: the core runs the sign-in, the dialog keeps the email/password form
+ * until Mozilla accepts the password, then shows whatever Mozilla asks for
+ * (an email code, an authenticator code, an unblock code, a CAPTCHA or a
+ * confirmation link).
+ *
+ * [accountId] signs an existing account in again with its stored password.
  */
 @Composable
-fun FoxSignInDialog(onDismiss: () -> Unit) {
+fun FoxSignInDialog(
+    accountId: String? = null,
+    onDismiss: () -> Unit,
+    onDone: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var signIn by remember { mutableStateOf<FoxSignIn?>(null) }
     var answer by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf<FoxSignIn?>(null) }
+    var checking by remember { mutableStateOf<FoxSignIn?>(null) }
+    var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var formProblem by remember { mutableStateOf("") }
-    var browserFallback by remember { mutableStateOf(false) }
+    var formProblemText by remember { mutableStateOf("") }
     var showBrowser by remember { mutableStateOf(false) }
 
-    fun apply(next: FoxSignIn) {
-        if (next.step == "failed" &&
+    fun follow(next: FoxSignIn) {
+        val fromForm = checking != null
+        checking = null
+        // A mistyped email or password comes back to the form.
+        if (accountId == null && next.step == "failed" &&
             (next.errorCode == "wrong_password" || next.errorCode == "no_account")
         ) {
-            signIn = null
+            state = null
             formProblem = next.errorCode
-            error = null
+            formProblemText = next.error
             return
         }
-        if (next.step != signIn?.step) answer = ""
-        signIn = next
-        error = null
-        formProblem = ""
-        if (next.step == "done") {
-            scope.launch(Dispatchers.IO) { FoxManager.refresh() }
+        if (fromForm) {
+            if (next.passwordAccepted) {
+                // The password works: continue with the next step.
+            } else if (next.step == "working") {
+                // Still checking the password: keep the form (button busy).
+                checking = next
+                return
+            }
         }
-        if (next.step == "failed" && (next.errorCode == "blocked" || next.errorCode == "token_blocked")) {
-            browserFallback = true
+        if (next.step != state?.step) answer = ""
+        state = next
+        error = null
+        if (next.step == "done") {
+            password = ""
+            scope.launch(Dispatchers.IO) { FoxManager.refresh() }
+            onDone()
         }
     }
 
-    fun poll(id: String) {
-        scope.launch {
-            var failures = 0
-            while (isActive && signIn?.id == id) {
-                delay(1000)
-                val next = withContext(Dispatchers.IO) {
-                    runCatching { FoxManager.signInState(id) }.getOrNull()
-                }
-                if (next == null) {
-                    failures++
-                    if (failures >= 8) {
-                        error = context.getString(R.string.fox_login_failed)
-                        break
-                    }
-                    continue
-                }
-                failures = 0
-                apply(next)
-                if (next.finished || next.step != "working") break
-            }
+    // Follows the running sign-in once a second until it finishes.
+    val activeId = (state ?: checking)?.id.orEmpty()
+    LaunchedEffect(activeId) {
+        if (activeId.isBlank()) return@LaunchedEffect
+        while (isActive) {
+            delay(1000)
+            val next = withContext(Dispatchers.IO) {
+                runCatching { FoxManager.signInState(activeId) }.getOrNull()
+            } ?: continue
+            follow(next)
+            if (next.finished) break
         }
+    }
+
+    // "Sign in again": the core uses the account's stored password.
+    LaunchedEffect(accountId) {
+        val id = accountId ?: return@LaunchedEffect
+        sending = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching { FoxManager.startSignInAgain(id) }
+        }
+        sending = false
+        result.onSuccess { follow(it) }
+            .onFailure { error = FoxManager.branded(it.message ?: context.getString(R.string.fox_login_failed)) }
     }
 
     fun start() {
         val mail = email.trim()
-        val problem = when {
-            !mail.contains("@") -> "invalid_email"
-            password.isEmpty() -> "empty_password"
-            else -> ""
-        }
-        if (problem.isNotEmpty()) {
-            formProblem = problem
-            error = null
-            return
+        when {
+            !mail.contains("@") -> {
+                formProblem = "invalid_email"
+                formProblemText = ""
+                return
+            }
+            password.isEmpty() -> {
+                formProblem = "empty_password"
+                formProblemText = ""
+                return
+            }
         }
         formProblem = ""
+        formProblemText = ""
         error = null
-        busy = true
+        sending = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { FoxManager.startSignIn(mail, password) }
             }
-            busy = false
+            sending = false
             result.onSuccess { started ->
-                apply(started)
-                if (started.step == "working" && !started.finished) poll(started.id)
+                checking = started
+                follow(started)
             }.onFailure {
-                error = it.message ?: context.getString(R.string.fox_login_failed)
+                error = FoxManager.branded(it.message ?: context.getString(R.string.fox_login_failed))
             }
         }
     }
 
     fun submitAnswer() {
-        val current = signIn ?: return
-        val value = answer.trim().ifBlank {
-            if (current.step == "need_email_link") "ok" else return
-        }
-        busy = true
+        val current = state ?: return
+        val value = answer.trim()
+        if (!current.needsAnswer || value.isEmpty()) return
+        sending = true
         error = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { FoxManager.answerSignIn(current.id, value) }
             }
-            busy = false
-            result.onSuccess { next ->
-                apply(next)
-                if (next.step == "working" && !next.finished) poll(next.id)
-            }.onFailure {
-                error = it.message ?: context.getString(R.string.fox_login_failed)
+            sending = false
+            result.onSuccess { follow(it) }.onFailure {
+                error = FoxManager.branded(it.message ?: context.getString(R.string.fox_login_failed))
             }
         }
     }
 
     fun close() {
-        val active = signIn?.takeIf { !it.finished }
+        val active = (state ?: checking)?.takeIf { !it.finished }
         if (active != null) {
             scope.launch(Dispatchers.IO) { FoxManager.cancelSignIn(active.id) }
         }
@@ -207,19 +235,26 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
     }
 
     fun restart() {
-        val active = signIn?.takeIf { !it.finished }
+        val active = (state ?: checking)?.takeIf { !it.finished }
         if (active != null) {
             scope.launch(Dispatchers.IO) { FoxManager.cancelSignIn(active.id) }
         }
-        signIn = null
+        state = null
+        checking = null
         answer = ""
         error = null
         formProblem = ""
-        browserFallback = false
+        formProblemText = ""
         password = ""
     }
 
-    val current = signIn
+    fun openUrl(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    val current = state
 
     Dialog(
         onDismissRequest = { close() },
@@ -240,10 +275,11 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = stringResource(
-                            if (current?.email.isNullOrBlank()) R.string.fox_login_title
-                            else R.string.fox_signin_working_title
-                        ),
+                        text = when {
+                            current == null -> stringResource(R.string.fox_add_account)
+                            current.email.isNotBlank() -> current.email
+                            else -> stringResource(R.string.fox_login_title)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -256,6 +292,7 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
                 }
 
                 if (current == null) {
+                    // Email and password form.
                     Text(
                         text = stringResource(R.string.fox_signin_intro),
                         style = MaterialTheme.typography.bodySmall,
@@ -263,9 +300,13 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
                     )
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it; if (formProblem == "invalid_email") formProblem = "" },
+                        onValueChange = {
+                            email = it
+                            if (formProblem == "invalid_email") formProblem = ""
+                        },
                         label = { Text(stringResource(R.string.fox_email)) },
                         singleLine = true,
+                        enabled = !sending && checking == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -274,10 +315,12 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
                         onValueChange = { password = it },
                         label = { Text(stringResource(R.string.fox_password)) },
                         singleLine = true,
+                        enabled = !sending && checking == null,
                         visualTransformation =
                             if (showPassword) VisualTransformation.None
                             else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        keyboardActions = KeyboardActions(onDone = { start() }),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(
@@ -292,152 +335,104 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (formProblem.isNotEmpty()) {
-                        Text(
-                            text = problemText(formProblem),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+
+                    val boxMessage = when {
+                        error != null -> error
+                        formProblem.isNotEmpty() -> problemText(formProblem, formProblemText)
+                        else -> null
                     }
+                    boxMessage?.let { ErrorBox(it) }
+
                     if (formProblem == "no_account") {
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://accounts.firefox.com/")
-                                        )
-                                    )
-                                }
-                            },
+                        Text(
+                            text = stringResource(R.string.fox_sign_in_no_account_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { openUrl(SIGN_UP_URL) },
                             modifier = Modifier.align(Alignment.Start)
                         ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.fox_create_account))
                         }
                     }
-                    error?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Button(
-                        onClick = { start() },
-                        enabled = !busy,
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (busy) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            onClick = { showBrowser = true },
+                            enabled = !sending && checking == null
+                        ) {
+                            Text(stringResource(R.string.fox_browser_signin))
                         }
-                        Text(stringResource(R.string.fox_login))
-                    }
-                    TextButton(
-                        onClick = { showBrowser = true },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text(stringResource(R.string.fox_browser_signin))
-                    }
-                    TextButton(
-                        onClick = { close() },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text(stringResource(R.string.fox_cancel))
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { close() }) {
+                            Text(stringResource(R.string.fox_cancel))
+                        }
+                        Button(
+                            onClick = { start() },
+                            enabled = !sending && checking == null
+                        ) {
+                            if (sending || checking != null) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(R.string.fox_login))
+                        }
                     }
                 } else {
+                    val done = current.step == "done"
+                    val failed = current.step == "failed" || current.step == "cancelled"
+                    val numericCode =
+                        current.step == "need_email_code" || current.step == "need_totp"
+
                     when {
-                        current.step == "done" -> {
-                            Text(
-                                text = stringResource(R.string.fox_signin_done),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Button(
-                                onClick = { close() },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(stringResource(R.string.fox_close))
-                            }
-                        }
-                        current.step == "failed" || current.step == "cancelled" -> {
-                            Text(
-                                text = if (current.step == "cancelled") {
-                                    stringResource(R.string.fox_signin_cancelled)
-                                } else {
-                                    problemText(current.errorCode, current.error)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            error?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                        done -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = PingGreen,
+                                    modifier = Modifier.size(32.dp)
                                 )
-                            }
-                            if (browserFallback) {
-                                Button(
-                                    onClick = { showBrowser = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(stringResource(R.string.fox_browser_signin))
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.fox_account_ready),
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.fox_account_ready_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            }
-                            Button(
-                                onClick = { restart() },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(stringResource(R.string.fox_retry))
-                            }
-                            TextButton(
-                                onClick = { close() },
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
-                            ) {
-                                Text(stringResource(R.string.fox_close))
                             }
                         }
                         current.step == "working" || current.step == "need_email_link" -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(14.dp))
                                 Text(
                                     text = stepInstruction(current),
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
-                            if (current.step == "need_email_link") {
-                                Button(
-                                    onClick = { submitAnswer() },
-                                    enabled = !busy,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(stringResource(R.string.fox_continue))
-                                }
-                            }
-                            error?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                            if (current.step == "working") {
-                                TextButton(
-                                    onClick = { close() },
-                                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                                ) {
-                                    Text(stringResource(R.string.fox_cancel))
-                                }
                             }
                         }
                         else -> {
@@ -445,74 +440,102 @@ fun FoxSignInDialog(onDismiss: () -> Unit) {
                                 text = stepInstruction(current),
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                            if (current.step == "need_captcha" && current.captcha.isNotBlank()) {
-                                CaptchaImage(current.captcha)
-                            }
-                            if (current.error.isNotBlank()) {
+                        }
+                    }
+
+                    if (current.step == "need_captcha" && current.captcha.isNotBlank()) {
+                        CaptchaImage(current.captcha)
+                    }
+
+                    if (current.needsAnswer) {
+                        OutlinedTextField(
+                            value = answer,
+                            onValueChange = { value ->
+                                answer = if (numericCode) keepCodeDigits(value) else value
+                            },
+                            label = {
                                 Text(
-                                    text = problemText(current.errorCode, current.error),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    stringResource(
+                                        if (current.step == "need_captcha") R.string.fox_captcha_label
+                                        else R.string.fox_code_label
+                                    )
                                 )
+                            },
+                            singleLine = true,
+                            enabled = !sending,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (numericCode) KeyboardType.Number
+                                else KeyboardType.Text
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submitAnswer() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (!done) {
+                        val message = error ?: current.error.takeIf { it.isNotBlank() }?.let {
+                            problemText(current.errorCode, it)
+                        }
+                        message?.let { ErrorBox(it) }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (done) {
+                            Spacer(Modifier.weight(1f))
+                            Button(onClick = { close() }) {
+                                Text(stringResource(R.string.fox_done))
                             }
-                            if (current.needsAnswer) {
-                                val numeric = current.step == "need_email_code" ||
-                                    current.step == "need_totp"
-                                OutlinedTextField(
-                                    value = answer,
-                                    onValueChange = { value ->
-                                        answer = if (numeric) {
-                                            keepCodeDigits(value)
-                                        } else {
-                                            value
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            stringResource(
-                                                if (current.step == "need_captcha") R.string.fox_captcha_label
-                                                else R.string.fox_code_label
-                                            )
-                                        )
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = if (numeric) KeyboardType.Number
-                                        else KeyboardType.Text
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            error?.let { message ->
+                        } else {
+                            TextButton(onClick = { close() }) {
                                 Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    stringResource(
+                                        if (failed) R.string.fox_close else R.string.fox_cancel
+                                    )
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Button(
-                                    onClick = { submitAnswer() },
-                                    enabled = !busy && (answer.isNotBlank() || current.step == "need_email_link"),
-                                    modifier = Modifier.weight(1f)
+                            Spacer(Modifier.weight(1f))
+                            when {
+                                failed && current.errorCode == "no_password" -> Button(
+                                    onClick = { openUrl(SET_PASSWORD_URL) }
                                 ) {
-                                    if (busy) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.fox_set_password))
+                                }
+                                failed -> Button(onClick = { restart() }) {
+                                    Text(stringResource(R.string.fox_retry))
+                                }
+                                current.needsAnswer -> Button(
+                                    onClick = { submitAnswer() },
+                                    enabled = !sending && answer.isNotBlank()
+                                ) {
+                                    if (sending) {
                                         CircularProgressIndicator(
                                             strokeWidth = 2.dp,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(8.dp))
                                     }
-                                    Text(stringResource(R.string.fox_confirm))
-                                }
-                                OutlinedButton(onClick = { close() }) {
-                                    Text(stringResource(R.string.fox_cancel))
+                                    Text(stringResource(R.string.fox_continue))
                                 }
                             }
+                        }
+                    }
+
+                    if (failed && (current.errorCode == "blocked" || current.errorCode == "token_blocked")) {
+                        TextButton(
+                            onClick = { showBrowser = true },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(stringResource(R.string.fox_browser_signin))
                         }
                     }
                 }
@@ -569,7 +592,25 @@ private fun stepInstruction(s: FoxSignIn): String = when (s.step) {
     "need_unblock_code" -> stringResource(R.string.fox_step_unblock_code, s.email)
     "need_captcha" -> stringResource(R.string.fox_step_captcha)
     "need_email_link" -> stringResource(R.string.fox_step_email_link, s.email)
+    "failed" -> s.error.ifBlank { stringResource(R.string.fox_login_failed) }
+    "cancelled" -> stringResource(R.string.fox_signin_cancelled)
     else -> s.message
+}
+
+@Composable
+private fun ErrorBox(message: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(12.dp)
+        )
+    }
 }
 
 @Composable
@@ -588,20 +629,16 @@ private fun CaptchaImage(dataUrl: String) {
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(80.dp)
+                .height(100.dp)
         )
     } else {
-        Text(
-            text = stringResource(R.string.fox_captcha_broken),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error
-        )
+        ErrorBox(stringResource(R.string.fox_captcha_broken))
     }
 }
 
 // ---------------------------------------------------------------------------
-// Browser fallback: Mozilla's own sign-in page, used only when Fastly's bot
-// check refuses the direct email-and-password sign-in.
+// Browser sign-in: Mozilla's own sign-in page, used when the direct sign-in is
+// blocked. The page's WebChannel gives the session token to the core.
 // ---------------------------------------------------------------------------
 
 private const val LOGIN_URL =
