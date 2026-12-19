@@ -16,12 +16,29 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 
-const CORES_REPO_BASE = 'https://raw.githubusercontent.com/Aral-Dev/Aral-VPN/main/desktop/bin/linux';
+const CORES_REPO_BASE = 'https://raw.githubusercontent.com/Aral-Dev/Aral-VPN/main/desktop/bin';
+const REPO_DIRS = { linux: 'linux', win32: 'win' };
 
 const CORES = {
-  xray: { size: 35434620, sha256: 'e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d' },
-  'fox-core': { size: 17797280, sha256: 'acb2aa7ec85d1827579411158c910aec5541795be6ac0800fb6c687cc460f55a' },
+  linux: {
+    xray: { size: 35434620, sha256: 'e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d' },
+    'fox-core': { size: 17797280, sha256: 'acb2aa7ec85d1827579411158c910aec5541795be6ac0800fb6c687cc460f55a' },
+  },
+  win32: {
+    'xray.exe': { size: 34864640, sha256: '1ca7a2cf61ba2c5d20b21a80d405b57933939751081cb289f07bd8ddf7cc3185' },
+    'fox-core.exe': { size: 15421952, sha256: 'c18ad66a9a64f5bd9f4e7653fe5b5e9249d9cee42d9f4b0f8472f7a9d7f90a23' },
+    // WARP engine used by the FOX core on Windows (same release as fox-core)
+    'aether.exe': { size: 13920768, sha256: 'ba1b070bb6bd7bae8d65349a6e2ebb317b570f6753b1b9189d9ac7e45001c1ad' },
+  },
 };
+
+function coresForPlatform(platform) {
+  return CORES[platform] || CORES.linux;
+}
+
+function defaultBaseUrl(platform) {
+  return `${CORES_REPO_BASE}/${REPO_DIRS[platform] || 'linux'}`;
+}
 
 function sha256File(file) {
   return new Promise((resolve, reject) => {
@@ -84,13 +101,15 @@ function request(url, dest, onProgress, redirectsLeft = 5) {
  * Options: binDir, fallbackDirs[], baseUrl, log, onProgress(name, got, total), cores (for tests).
  * Resolves { ok, installed[], missing[], error? }.
  */
-async function ensureCores({ binDir, fallbackDirs = [], baseUrl = CORES_REPO_BASE, log = () => {}, onProgress = () => {}, cores = CORES } = {}) {
+async function ensureCores({ binDir, fallbackDirs = [], platform = process.platform, baseUrl, log = () => {}, onProgress = () => {}, cores } = {}) {
+  const manifest = cores || coresForPlatform(platform);
+  const sourceBase = baseUrl || defaultBaseUrl(platform);
   fs.mkdirSync(binDir, { recursive: true });
   const installed = [];
   const missing = [];
   let lastError = '';
-  for (const name of Object.keys(cores)) {
-    const meta = cores[name];
+  for (const name of Object.keys(manifest)) {
+    const meta = manifest[name];
     const target = path.join(binDir, name);
     // Already installed with the right size: keep it.
     if (sizeOf(target) === meta.size) { makeExecutable(target); continue; }
@@ -119,7 +138,7 @@ async function ensureCores({ binDir, fallbackDirs = [], baseUrl = CORES_REPO_BAS
     }
     if (copied) continue;
     // Download from the repository.
-    const url = `${String(baseUrl).replace(/\/$/, '')}/${name}`;
+    const url = `${String(sourceBase).replace(/\/$/, '')}/${name}`;
     const tmp = `${target}.download`;
     try {
       try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
@@ -144,4 +163,4 @@ async function ensureCores({ binDir, fallbackDirs = [], baseUrl = CORES_REPO_BAS
   return { ok: missing.length === 0, installed, missing, error: lastError };
 }
 
-module.exports = { ensureCores, CORES, CORES_REPO_BASE, sha256File };
+module.exports = { ensureCores, CORES, CORES_REPO_BASE, coresForPlatform, defaultBaseUrl, sha256File };

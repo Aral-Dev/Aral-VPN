@@ -6,8 +6,8 @@ app/build/
 deliverables/
 
 # Desktop (Electron) — dependencies and build output.
-# desktop/bin/linux/{xray,fox-core} are tracked in git (like the APK) and are
+# desktop/bin/{linux,win} cores are tracked in git (like the APK) and are
 # excluded from install packages; the app installs them into userData on first run.
 desktop/node_modules/
-desktop/dist/
+desktop/dist*/
 desktop/qa/

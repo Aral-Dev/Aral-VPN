@@ -12,7 +12,9 @@
     "start": "electron .",
     "web": "node scripts/preview-server.js",
     "fetch-cores": "bash scripts/fetch-cores.sh",
+    "postinstall": "node scripts/patch-builder.js",
     "pack": "electron-builder --linux --x64",
+    "pack:win": "electron-builder --win --x64",
     "test": "node scripts/selftest.js"
   },
   "dependencies": {
@@ -41,6 +43,8 @@
       "package.json"
     ],
     "compression": "maximum",
+    "electronLanguages": ["en-US", "fa"],
+    "afterPack": "scripts/after-pack.js",
     "linux": {
       "target": ["AppImage", "deb", "tar.xz"],
       "syncDesktopName": true,
@@ -61,6 +65,23 @@
     },
     "deb": {
       "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"]
+    },
+    "win": {
+      "target": ["nsis"],
+      "icon": "assets/icon.png",
+      "executableName": "aral-vpn",
+      "signAndEditExecutable": false,
+      "artifactName": "AralVPN-Desktop-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ARAL VPN",
+      "uninstallDisplayName": "ARAL VPN",
+      "artifactName": "AralVPN-Desktop-${version}-win-${arch}-Setup.${ext}"
     }
   }
 }

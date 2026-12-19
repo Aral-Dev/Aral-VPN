@@ -60,7 +60,7 @@ function showSplash() {
       .spin{width:26px;height:26px;border-radius:50%;border:2.5px solid #3a332c;border-top-color:#d7b99a;margin:18px auto 0;animation:sp 0.8s linear infinite}
       @keyframes sp{to{transform:rotate(360deg)}}
     </style></head><body><div class="box"><div class="title">ARAL VPN</div>
-    <div class="sub">در حال آماده‌سازی هسته‌ها…<br>در اولین اجرا، هسته‌های Xray و FOX دانلود می‌شوند.</div><div class="spin"></div></div></body></html>`;
+    <div class="sub">در حال آماده‌سازی هسته‌ها…<br>در اولین اجرا، هسته‌های Xray و FOX از مخزن برنامه دریافت می‌شوند.</div><div class="spin"></div></div></body></html>`;
     splashWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
     splashWindow.on('closed', () => { splashWindow = null; });
   } catch (_) {
@@ -285,10 +285,11 @@ async function startService() {
   if (!coreResult.ok) {
     appendLog(`[cores] missing cores (${(coreResult.missing || []).join(', ')}): ${coreResult.error || ''}`);
   }
+  const exe = process.platform === 'win32' ? '.exe' : '';
   service = new DesktopService({
     dataDir: dataDir(),
-    xrayBin: process.env.ARAL_XRAY_BIN || path.join(coreDir, 'xray'),
-    foxBin: process.env.ARAL_FOX_BIN || path.join(coreDir, 'fox-core'),
+    xrayBin: process.env.ARAL_XRAY_BIN || path.join(coreDir, `xray${exe}`),
+    foxBin: process.env.ARAL_FOX_BIN || path.join(coreDir, `fox-core${exe}`),
     version,
     onState: (snap) => sendToRenderer('app:state', snap),
     onTick: (tick) => sendToRenderer('app:tick', tick),

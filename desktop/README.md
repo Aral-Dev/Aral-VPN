@@ -1,6 +1,6 @@
 # ARAL VPN Desktop (with FOX)
 
-نسخهٔ دسکتاپ ARAL VPN برای Linux (x64) با Electron، همان ظاهر و امکانات نسخهٔ اندروید و اپ دوم **FOX** (وی‌پی‌ان فایرفاکس).
+نسخهٔ دسکتاپ ARAL VPN برای Linux (x64) و Windows (x64) با Electron، همان ظاهر و امکانات نسخهٔ اندروید و اپ دوم **FOX** (وی‌پی‌ان فایرفاکس).
 
 ## امکانات
 
@@ -25,7 +25,9 @@
 - روی میزکارهایی که gsettings/KDE ندارند (پنجره‌گردان‌های ساده) تنظیم پروکسی سیستم در دسترس نیست و برنامه همین را در تنظیمات اعلام می‌کند؛ پروکسی محلی کار می‌کند.
 - Split Tunneling (انتخاب برنامه‌ها)، اسکن QR با دوربین و اتصال خودکار پس از روشن شدن دستگاه در دسکتاپ وجود ندارد. جایگزین‌ها: «اتصال خودکار هنگام باز شدن برنامه» و «اعمال پروکسی روی سیستم».
 - نمایش QR ساب و اشتراک‌گذاری کانفیگ در دسکتاپ ساخته می‌شود؛ افزودن از فایل با انتخابگر فایل ویندوز/لینوکس انجام می‌شود.
-- فقط بسته‌های Linux x64 در این انتشار ساخته شده‌اند (AppImage، deb، tar.gz). هسته‌ها در `desktop/bin/linux/` قرار دارند.
+- بسته‌های Linux x64 (AppImage، deb، tar.xz) و Windows x64 (نصب‌کنندهٔ NSIS به نام `AralVPN-Desktop-2.9.0-win-x64-Setup.exe`) در این انتشار ساخته شده‌اند. نصب‌کنندهٔ ویندوز امضای دیجیتال (Code Signing) ندارد؛ ویندوز ممکن است هنگام اجرا هشدار SmartScreen نشان دهد (More info → Run anyway). چون ویرایش منابع exe روی لینوکس بدون Wine انجام نمی‌شود، آیکون فایل `aral-vpn.exe` در Explorer پیش‌فرض Electron است؛ آیکون پنجره، نوار وظیفه، میان‌بر دسکتاپ و منوی Start آیکون ARAL است.
+- بستهٔ ویندوز برای ماندن زیر محدودیت ۱۰۰ مگابایتی گیت‌هاب فقط زبان‌های English و فارسی را دارد (بقیهٔ ۵۳ زبان حذف می‌شوند) و فایل‌هایی که برنامه هیچ‌وقت بار نمی‌کند از آن حذف شده‌اند (`scripts/after-pack.js`): `dxcompiler.dll` (WebGPU)، `vk_swiftshader.dll` / `vulkan-1.dll` / `vk_swiftshader_icd.json` (فالبک WebGL)، `ffmpeg.dll` (پخش صدا/ویدیو) و `electron_wer.dll`. چون رابط کاربری فقط HTML/CSS/JS است و WebGL/WebGPU/ویدیو ندارد، این حذف‌ها به کار برنامه آسیبی نمی‌زند؛ فایل‌های رندر (`libEGL.dll`، `libGLESv2.dll`، `d3dcompiler_47.dll`)، `resources.pak`، `icudtl.dat` و فایل‌های پروانه (`LICENSE.electron.txt` و `LICENSES.chromium.html`) حفظ می‌شوند. این مورد روی ویندوز واقعی آزمایش نشده است؛ اگر پنجرهٔ برنامه روی سیستمی با گرافیک ضعیف درست نمایش داده نشد، این را اطلاع دهید.
+- ساخت نصب‌کنندهٔ NSIS روی لینوکس به‌طور عادی به Wine نیاز دارد؛ اسکریپت `scripts/patch-builder.js` (که خودکار در `npm install` اجرا می‌شود) مسیر ساخت uninstaller را به استخراج بدون Wine توسط خود electron-builder تغییر می‌دهد. این وصله فقط `node_modules` را تغییر می‌دهد و در سورس نیست.
 
 ## ساختار
 
@@ -44,24 +46,27 @@ desktop/
 ├── renderer/               (HTML/CSS/JS بدون bundler: index.html، styles.css، app.js، app-fox.js، mock.js، icons/)
 ├── assets/                 (لوگو، آیکون، فونت‌ها)
 ├── scripts/                (fetch-cores.sh، selftest.js، preview-server.js)
-└── bin/linux/              (xray و fox-core — در گیت هستند ولی داخل بسته‌های نصب نیستند)
+└── bin/
+    ├── linux/              (xray و fox-core — در گیت هستند ولی داخل بسته‌های نصب نیستند)
+    └── win/                (xray.exe، fox-core.exe و aether.exe — همان روش)
 ```
 
 ### هسته‌ها در زمان اجرا
 
-فایل‌های `xray` (۳۵ مگابایت) و `fox-core` (۱۸ مگابایت) در مخزن زیر `desktop/bin/linux/` نگهداری می‌شوند تا حجم هر بستهٔ نصب زیر محدودیت ۱۰۰ مگابایتی گیت‌هاب بماند. برنامه در اولین اجرا آن‌ها را با بررسی SHA-256 در پوشهٔ دادهٔ کاربر (`<userData>/bin`) نصب می‌کند: اگر فایل‌های هسته کنار سورس باشند (اجرای توسعه‌ای) کپی می‌شوند، وگرنه از مخزن گیت‌هاب (`raw.githubusercontent.com/Aral-Dev/Aral-VPN/main/desktop/bin/linux/...`) دانلود می‌شوند. در اولین اجرا یک پنجرهٔ کوچک «در حال آماده‌سازی هسته‌ها…» نمایش داده می‌شود. برای دانلود دستی هم `npm run fetch-cores` در دسترس است.
+هسته‌ها در مخزن زیر `desktop/bin/` نگهداری می‌شوند تا حجم هر بستهٔ نصب زیر محدودیت ۱۰۰ مگابایتی گیت‌هاب بماند: در `desktop/bin/linux/` فایل‌های `xray` (۳۵ مگابایت) و `fox-core` (۱۸ مگابایت)، و در `desktop/bin/win/` فایل‌های `xray.exe` (۳۵ مگابایت)، `fox-core.exe` (۱۵ مگابایت) و `aether.exe` (۱۴ مگابایت، موتور WARP هستهٔ FOX در ویندوز). برنامه در اولین اجرا آن‌ها را با بررسی SHA-256 در پوشهٔ دادهٔ کاربر (`<userData>/bin`) نصب می‌کند: اگر فایل‌های هسته کنار سورس باشند (اجرای توسعه‌ای) کپی می‌شوند، وگرنه از مخزن گیت‌هاب (`raw.githubusercontent.com/Aral-Dev/Aral-VPN/main/desktop/bin/linux/...` یا `.../win/...`) دانلود می‌شوند. در اولین اجرا یک پنجرهٔ کوچک «در حال آماده‌سازی هسته‌ها…» نمایش داده می‌شود. برای دانلود دستی هم `npm run fetch-cores` در دسترس است.
 
 ## ساخت و اجرا
 
-نیازها: Node.js 20+، npm، لینوکس x64.
+نیازها: Node.js 20+، npm، لینوکس x64 (برای ساخت بسته‌های ویندوز هم کافی است؛ Wine لازم نیست).
 
 ```bash
 cd desktop
 npm install
-npm run fetch-cores      # دانلود Xray-core v26.11.9 و arman-vpn-core v1.0.24 در bin/linux
+npm run fetch-cores      # دانلود هسته‌ها برای Linux و Windows در bin/linux و bin/win
 npm test                 # تست‌های بک‌اند (پارسر، کانفیگ، Xray واقعی، store، سرویس)
 npm start                # اجرای برنامه (الکترون)
 npm run pack             # ساخت AppImage / deb / tar.xz در dist/
+npm run pack:win         # ساخت نصب‌کنندهٔ ویندوز (NSIS x64) در dist/
 npm run web              # پیش‌نمایش مرورگری رابط با mock در http://localhost:3000
 ```
 
