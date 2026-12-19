@@ -1,0 +1,66 @@
+{
+  "name": "aral-vpn-desktop",
+  "productName": "ARAL VPN",
+  "version": "2.9.0",
+  "description": "ARAL VPN Desktop — Xray client with FOX (Firefox VPN) as a second app",
+  "desktopName": "aral-vpn.desktop",
+  "main": "main.js",
+  "author": "ARAL Dev <aral@aral.kdns.fr>",
+  "homepage": "https://github.com/Aral-Dev/Aral-VPN",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "start": "electron .",
+    "web": "node scripts/preview-server.js",
+    "fetch-cores": "bash scripts/fetch-cores.sh",
+    "pack": "electron-builder --linux --x64",
+    "test": "node scripts/selftest.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@material-design-icons/svg": "^0.14.15",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.aral.vpn.desktop",
+    "productName": "ARAL VPN",
+    "copyright": "ARAL Dev",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "fox-login-preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "compression": "maximum",
+    "linux": {
+      "target": ["AppImage", "deb", "tar.xz"],
+      "syncDesktopName": true,
+      "category": "Network",
+      "executableName": "aral-vpn",
+      "artifactName": "AralVPN-Desktop-${version}-${arch}.${ext}",
+      "icon": "assets/icon.png",
+      "maintainer": "ARAL Dev <aral@aral.kdns.fr>",
+      "synopsis": "ARAL VPN Desktop with FOX",
+      "description": "ARAL VPN desktop client. Connects through Xray servers and the bundled FOX (Firefox VPN) core, with local SOCKS5/HTTP proxy and system proxy support.",
+      "desktop": {
+        "entry": {
+          "Name": "ARAL VPN",
+          "Comment": "ARAL VPN Desktop with FOX",
+          "Categories": "Network;"
+        }
+      }
+    },
+    "deb": {
+      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"]
+    }
+  }
+}
