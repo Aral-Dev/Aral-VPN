@@ -1,5 +1,6 @@
 package com.aral.vpn.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
@@ -40,6 +43,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -65,6 +70,7 @@ import com.aral.vpn.viewmodel.ConnState
 @Composable
 fun ConnectButton(state: ConnState, seconds: Long, onClick: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "connectFx")
+    val haptic = LocalHapticFeedback.current
 
     // breathing pulse (connecting)
     val breath by transition.animateFloat(
@@ -118,6 +124,7 @@ fun ConnectButton(state: ConnState, seconds: Long, onClick: () -> Unit) {
         ConnState.STOPPING -> stringResource(R.string.status_stopping)
         ConnState.DISCONNECTED -> stringResource(R.string.action_connect)
     }
+    val darkSurface = MaterialTheme.colorScheme.surface.red < 0.5f
 
     Box(
         contentAlignment = Alignment.Center,
@@ -197,16 +204,40 @@ fun ConnectButton(state: ConnState, seconds: Long, onClick: () -> Unit) {
             modifier = Modifier
                 .size(156.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onClick)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                // Soft glass gloss over the top-left of the face.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = if (darkSurface) 0.10f else 0.45f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.30f, size.height * 0.22f),
+                                    radius = size.minDimension * 0.85f
+                                ),
+                                radius = size.minDimension * 0.85f,
+                                center = Offset(size.width * 0.30f, size.height * 0.22f)
+                            )
+                        }
+                )
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = if (state == ConnState.CONNECTED) Icons.Filled.PowerSettingsNew
                         else Icons.Filled.Shield,
                         contentDescription = label,
                         tint = ringColor,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier
+                            .size(38.dp)
+                            .rotate(if (state == ConnState.CONNECTING) sweep else 0f)
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -233,7 +264,7 @@ fun ConnectButton(state: ConnState, seconds: Long, onClick: () -> Unit) {
     }
 }
 
-/** Small pill showing connection state with a colored dot. */
+/** Small pill showing connection state with an animated colored dot. */
 @Composable
 fun StatusChip(state: ConnState) {
     val text = when (state) {
@@ -242,25 +273,35 @@ fun StatusChip(state: ConnState) {
         ConnState.STOPPING -> stringResource(R.string.status_stopping)
         ConnState.DISCONNECTED -> stringResource(R.string.status_disconnected)
     }
-    val color = when (state) {
+    val target = when (state) {
         ConnState.CONNECTED -> PingGreen
         ConnState.CONNECTING, ConnState.STOPPING -> PingYellow
         ConnState.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val color by animateColorAsState(target, tween(300), label = "chipColor")
+    val pulse = rememberInfiniteTransition(label = "chipPulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "chipDotAlpha"
+    )
     androidx.compose.foundation.layout.Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.12f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .background(color.copy(alpha = 0.10f))
+            .border(1.dp, color.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier
-                .size(7.dp)
+                .size(8.dp)
+                .alpha(if (state == ConnState.DISCONNECTED) 1f else dotAlpha)
                 .clip(CircleShape)
                 .background(color)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(7.dp))
         Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
     }
 }

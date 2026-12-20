@@ -38,6 +38,8 @@
     <string name="manual_section">افزودن کانفیگ دستی</string>
     <string name="sync">همگام‌سازی</string>
     <string name="add_sub">افزودن سابسکریپشن</string>
+    <string name="add_sub_short">ساب جدید</string>
+    <string name="fox_more">بیشتر</string>
     <string name="sub_name">نام</string>
     <string name="sub_url">آدرس سابسکریپشن (URL)</string>
     <string name="add">افزودن</string>

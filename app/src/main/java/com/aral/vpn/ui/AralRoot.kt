@@ -4,24 +4,24 @@ import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,14 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aral.vpn.R
+import com.aral.vpn.ui.components.GlassNavBar
+import com.aral.vpn.ui.components.GlassNavItem
 import com.aral.vpn.ui.screens.ConfigsScreen
 import com.aral.vpn.ui.screens.FoxAppScreen
 import com.aral.vpn.ui.screens.HomeScreen
@@ -48,7 +46,7 @@ import com.aral.vpn.ui.screens.UsageScreen
 import com.aral.vpn.ui.theme.AralTheme
 import com.aral.vpn.viewmodel.AralViewModel
 
-/** Root scaffold: theme switch, 4 tabs and crossfade transitions. */
+/** Root scaffold: theme switch, 4 tabs and animated tab transitions. */
 @Composable
 fun AralRoot(viewModel: AralViewModel = viewModel()) {
     val settings by viewModel.settings.collectAsState()
@@ -86,7 +84,7 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
 
         Crossfade(
             targetState = showFox,
-            animationSpec = tween(durationMillis = 240),
+            animationSpec = tween(durationMillis = 260),
             label = "apps"
         ) { fox ->
             if (fox) {
@@ -98,7 +96,19 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = { AralBottomBar(selectedTab) { selectedTab = it } }
                 ) { padding ->
-                    Crossfade(targetState = selectedTab, label = "tabs") { tab ->
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { width ->
+                                if (forward) width / 10 else -width / 10
+                            }) togetherWith
+                                (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { width ->
+                                    if (forward) -width / 12 else width / 12
+                                })
+                        },
+                        label = "tabs"
+                    ) { tab ->
                         val modifier = Modifier.padding(padding)
                         val openFox = { showFox = true }
                         when (tab) {
@@ -116,46 +126,11 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
 
 @Composable
 private fun AralBottomBar(selected: Int, onSelect: (Int) -> Unit) {
-    data class TabItem(val label: String, val icon: ImageVector)
-
     val tabs = listOf(
-        TabItem(stringResource(R.string.tab_home), Icons.Filled.Home),
-        TabItem(stringResource(R.string.tab_servers), Icons.Filled.Dns),
-        TabItem(stringResource(R.string.tab_usage), Icons.Filled.Insights),
-        TabItem(stringResource(R.string.tab_settings), Icons.Filled.Settings)
+        GlassNavItem(stringResource(R.string.tab_home), Icons.Filled.Home),
+        GlassNavItem(stringResource(R.string.tab_servers), Icons.Filled.Dns),
+        GlassNavItem(stringResource(R.string.tab_usage), Icons.Filled.Insights),
+        GlassNavItem(stringResource(R.string.tab_settings), Icons.Filled.Settings)
     )
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
-    ) {
-        tabs.forEachIndexed { index, item ->
-            NavigationBarItem(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                icon = {
-                    Icon(
-                        item.icon,
-                        contentDescription = item.label,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            )
-        }
-    }
+    GlassNavBar(items = tabs, selected = selected, onSelect = onSelect)
 }

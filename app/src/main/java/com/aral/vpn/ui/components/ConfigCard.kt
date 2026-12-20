@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -23,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,14 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.R
-import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.AralCoreManager
+import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatPing
 import com.aral.vpn.core.protocolBadge
 import com.aral.vpn.ui.theme.PingGray
@@ -88,6 +84,7 @@ fun PingDot(ping: Int?, modifier: Modifier = Modifier) {
 /**
  * Server config card.
  * Users see the address of their own subscription/manual configs (like v2rayNG).
+ * Action buttons are 36dp so long server names keep as much room as possible.
  */
 @Composable
 fun ConfigCard(
@@ -101,26 +98,31 @@ fun ConfigCard(
     /** Country flag emoji of the server, once its IP has been resolved. */
     flag: String? = null
 ) {
+    val scheme = MaterialTheme.colorScheme
     DepthSurface(
         shape = RoundedCornerShape(18.dp),
         elevation = if (selected) 14.dp else 8.dp,
-        accent = if (selected) PingGreen else MaterialTheme.colorScheme.primary,
+        accent = if (selected) PingGreen else scheme.primary,
+        borderColor = if (selected) PingGreen.copy(alpha = 0.5f)
+        else scheme.outline.copy(alpha = 0.55f),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .clickable(onClick = onSelect)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PingDot(ping)
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = profile.name,
                     style = MaterialTheme.typography.titleMedium,
+                    color = if (selected) scheme.onSurface else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -132,47 +134,56 @@ fun ConfigCard(
                         append(" • ${profile.address}")
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = formatPing(ping),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 fontFamily = FontFamily.Monospace,
+                maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
+                    .background(scheme.surfaceVariant.copy(alpha = 0.6f))
                     .clickable(onClick = onPing)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
             )
             if (selected) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(5.dp))
                 Icon(
                     Icons.Filled.CheckCircle,
                     contentDescription = null,
                     tint = PingGreen,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             if (onShare != null) {
-                IconButton(onClick = onShare) {
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         Icons.Filled.Share,
                         contentDescription = stringResource(R.string.share),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
             if (onDelete != null) {
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = stringResource(R.string.delete),
                         tint = PingRed,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

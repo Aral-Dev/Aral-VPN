@@ -38,6 +38,8 @@
     <string name="manual_section">Add manual config</string>
     <string name="sync">Sync all</string>
     <string name="add_sub">Add subscription</string>
+    <string name="add_sub_short">New sub</string>
+    <string name="fox_more">More</string>
     <string name="sub_name">Name</string>
     <string name="sub_url">Subscription URL</string>
     <string name="add">Add</string>

@@ -43,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,9 +70,8 @@ import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.formatPing
-import com.aral.vpn.ui.components.AppSwitcher
+import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.PingDot
-import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -100,29 +100,20 @@ fun SettingsScreen(
     var testUrl by remember(settings.testUrl) { mutableStateOf(settings.testUrl) }
     var remoteDns by remember(settings.remoteDns) { mutableStateOf(settings.remoteDns) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+    Column(modifier = modifier.fillMaxSize()) {
+        AralTopBar(
+            title = stringResource(R.string.tab_settings),
+            darkTheme = settings.darkTheme,
+            onToggleTheme = { viewModel.toggleTheme() },
+            onOpenFox = onOpenFox
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = stringResource(R.string.tab_settings),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f)
-            )
-            AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
-            Spacer(Modifier.width(2.dp))
-            ThemeToggle(
-                darkTheme = settings.darkTheme,
-                onToggle = { viewModel.toggleTheme() }
-            )
-        }
 
         // ---------------------------------------------------- connection card
         Card(
@@ -330,7 +321,8 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(16.dp))
+        }
     }
 
     if (showSplitDialog) {
@@ -354,8 +346,13 @@ fun SettingsScreen(
                 Text(
                     text = if (logs.isEmpty()) stringResource(R.string.log_empty)
                     else logs.takeLast(60).joinToString("\n"),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        textDirection = TextDirection.Ltr
+                    ),
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
                 )
             },
             confirmButton = {
@@ -546,23 +543,31 @@ private fun SplitTunnelDialog(
         title = { Text(stringResource(R.string.split_tunnel)) },
         text = {
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Stacked radio rows: the Persian labels are long and used to
+                // overflow when the three chips sat side by side.
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     listOf(
                         0 to R.string.split_mode_off,
                         1 to R.string.split_mode_only,
                         2 to R.string.split_mode_except
                     ).forEach { (value, label) ->
-                        FilterChip(
-                            selected = newMode == value,
-                            onClick = { newMode = value },
-                            label = {
-                                Text(
-                                    stringResource(label),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
-                            }
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { newMode = value }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = newMode == value,
+                                onClick = { newMode = value }
+                            )
+                            Text(
+                                stringResource(label),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -639,6 +644,8 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

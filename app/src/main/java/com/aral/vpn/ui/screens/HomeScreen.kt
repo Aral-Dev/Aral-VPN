@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,7 +71,9 @@ import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
+import com.aral.vpn.core.GeoIp
 import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectedBackdrop
@@ -100,6 +103,7 @@ fun HomeScreen(
     val down by viewModel.downSpeed.collectAsState()
     val speedHistory by viewModel.speedHistory.collectAsState()
     val fastestRunning by viewModel.fastestRunning.collectAsState()
+    val countryCodes by viewModel.countryCodes.collectAsState()
 
     // VPN permission flow
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -160,53 +164,47 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Brand header
+        // Brand header — status moved below the connect button so it never crowds the bar.
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.aral_logo),
-                    contentDescription = stringResource(R.string.app_logo),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = stringResource(R.string.app_name),
-                    // Always Latin, so the serif brand face applies in both languages.
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = com.aral.vpn.ui.theme.AralSerif
+            AralTopBar(
+                title = stringResource(R.string.app_name),
+                darkTheme = settings.darkTheme,
+                onToggleTheme = { viewModel.toggleTheme() },
+                onOpenFox = onOpenFox,
+                leading = {
+                    Image(
+                        painter = painterResource(id = R.drawable.aral_logo),
+                        contentDescription = stringResource(R.string.app_logo),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
                     )
-                )
-                Spacer(Modifier.weight(1f))
-                AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
-                Spacer(Modifier.width(2.dp))
-                ThemeToggle(
-                    darkTheme = settings.darkTheme,
-                    onToggle = { viewModel.toggleTheme() }
-                )
-                StatusChip(connState)
-            }
+                }
+            )
         }
 
         // Connection hero
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        val origin = coords.positionInWindow()
-                        buttonCenterInWindow = origin + Offset(
-                            coords.size.width / 2f,
-                            coords.size.height / 2f
-                        )
-                    },
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            val origin = coords.positionInWindow()
+                            buttonCenterInWindow = origin + Offset(
+                                coords.size.width / 2f,
+                                coords.size.height / 2f
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
+                }
+                StatusChip(connState)
+                Spacer(Modifier.height(2.dp))
             }
         }
 
@@ -274,22 +272,36 @@ fun HomeScreen(
                         items(quickList, key = { it.id }) { profile ->
                             val ping = pings[profile.id]
                             val isSelected = selectedProfile?.id == profile.id
+                            val flag = countryCodes[profile.address]?.let { GeoIp.flagEmoji(it) }
+                            val scheme = MaterialTheme.colorScheme
+                            val pillShape = RoundedCornerShape(50)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(pillShape)
                                     .background(
-                                        if (isSelected) MaterialTheme.colorScheme.surfaceVariant
-                                        else MaterialTheme.colorScheme.surface
+                                        if (isSelected) scheme.primary.copy(alpha = 0.14f)
+                                        else scheme.surface
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) scheme.primary.copy(alpha = 0.55f)
+                                        else scheme.outline.copy(alpha = 0.6f),
+                                        pillShape
                                     )
                                     .clickable { viewModel.selectProfile(profile.id) }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 PingDot(ping)
                                 Spacer(Modifier.width(6.dp))
+                                if (!flag.isNullOrBlank()) {
+                                    Text(text = flag, style = MaterialTheme.typography.labelMedium)
+                                    Spacer(Modifier.width(5.dp))
+                                }
                                 Text(
                                     text = profile.name,
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) scheme.primary else scheme.onSurface,
                                     maxLines = 1
                                 )
                             }

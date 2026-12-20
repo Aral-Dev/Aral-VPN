@@ -2,11 +2,6 @@ package com.aral.vpn.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,8 +48,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,9 +76,8 @@ import com.aral.vpn.R
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.core.UserSubscription
+import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConfigCard
-import com.aral.vpn.ui.components.AppSwitcher
-import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.viewmodel.AralViewModel
 
 private data class ServerGroup(
@@ -242,84 +237,93 @@ fun ConfigsScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
+            AralTopBar(
+                title = stringResource(R.string.tab_servers),
+                subtitle = if (pingingAll && pingProgress.second > 0) {
+                    stringResource(
+                        R.string.ping_progress,
+                        pingProgress.first,
+                        pingProgress.second
+                    )
+                } else if (profiles.isNotEmpty()) {
+                    stringResource(R.string.servers_count, profiles.size)
+                } else null,
+                darkTheme = settings.darkTheme,
+                onToggleTheme = { viewModel.toggleTheme() },
+                onOpenFox = onOpenFox
+            )
+
+            // Page actions live on their own row so the title keeps full width.
+            val testing = pingingAll || pingingSubName != null
+            val syncAllEnabled = !syncingSubs && syncingSubName == null && !syncingPublic
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.tab_servers),
-                        style = MaterialTheme.typography.titleLarge
+                FilledTonalButton(
+                    onClick = {
+                        if (testing) viewModel.cancelPing() else viewModel.pingAll()
+                    },
+                    enabled = testing || profiles.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = if (testing) ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ) else ButtonDefaults.filledTonalButtonColors(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (testing) Icons.Filled.Close else Icons.Filled.NetworkCheck,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                    if (pingingAll && pingProgress.second > 0) {
-                        Text(
-                            text = stringResource(
-                                R.string.ping_progress,
-                                pingProgress.first,
-                                pingProgress.second
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else if (profiles.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.servers_count, profiles.size),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(if (testing) R.string.cancel_ping else R.string.ping_all),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
-                Spacer(Modifier.width(2.dp))
-                ThemeToggle(
-                    darkTheme = settings.darkTheme,
-                    onToggle = { viewModel.toggleTheme() }
-                )
-                // Sync-all / add-subscription moved here from the old Subs tab.
-                GroupMenuButton(
-                    onSyncAll = { viewModel.syncSubscriptions() },
-                    syncAllEnabled = !syncingSubs && syncingSubName == null && !syncingPublic,
-                    onAddSub = { showAddSubDialog = true }
-                )
-                if (pingingAll || pingingSubName != null) {
-                    // Cancel is always reachable while a test is running.
-                    FilledTonalButton(
-                        onClick = { viewModel.cancelPing() },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = null,
+                FilledTonalButton(
+                    onClick = { showAddSubDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudSync,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.add_sub_short),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = { viewModel.syncSubscriptions() },
+                    enabled = syncAllEnabled,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    if (syncingSubs || syncingPublic || syncingSubName != null) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.cancel_ping),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    FilledTonalButton(
-                        onClick = { viewModel.pingAll() },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
+                    } else {
                         Icon(
-                            Icons.Filled.NetworkCheck,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.ping_all),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.sync),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -331,13 +335,28 @@ fun ConfigsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(32.dp)
                     ) {
+                        Box(
+                            Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Dns,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
                         Text(
                             text = stringResource(R.string.empty_configs),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(18.dp))
                         // There is always the built-in public list to fall back on.
                         FilledTonalButton(
                             onClick = { viewModel.syncPublicSub() },
@@ -361,12 +380,14 @@ fun ConfigsScreen(
                     }
                 }
             } else {
+                // Flattened list: group headers and server cards are separate
+                // LazyColumn items, so large subscriptions scroll smoothly.
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(groups, key = { it.id }) { group ->
+                    groups.forEach { group ->
                         val expanded = group.id in expandedGroups
                         val sortByPing = group.groupKey in sortedGroups
                         val shown = if (sortByPing) {
@@ -376,64 +397,97 @@ fun ConfigsScreen(
                         } else {
                             group.profiles
                         }
-                        GroupSection(
-                            group = group.copy(profiles = shown),
-                            expanded = expanded,
-                            syncing = if (group.id == PUBLIC_GROUP_ID) syncingPublic
-                            else syncingSubName == group.groupKey,
-                            syncEnabled = syncingSubName == null && !syncingSubs && !syncingPublic,
-                            pinging = pingingSubName == group.groupKey,
-                            pingEnabled = pingingSubName == null && !pingingAll,
-                            pingProgress = if (pingingSubName == group.groupKey) pingProgress else 0 to 0,
-                            selectedId = selectedId,
-                            pings = pings,
-                            countryCodes = countryCodes,
-                            sortByPing = sortByPing,
-                            onToggle = {
-                                expandedGroups = if (expanded) {
-                                    expandedGroups - group.id
-                                } else {
-                                    expandedGroups + group.id
+                        item(key = "group:${group.id}") {
+                            GroupHeader(
+                                group = group,
+                                expanded = expanded,
+                                syncing = if (group.id == PUBLIC_GROUP_ID) syncingPublic
+                                else syncingSubName == group.groupKey,
+                                syncEnabled = syncingSubName == null && !syncingSubs && !syncingPublic,
+                                pinging = pingingSubName == group.groupKey,
+                                pingEnabled = pingingSubName == null && !pingingAll,
+                                pingProgress = if (pingingSubName == group.groupKey) pingProgress else 0 to 0,
+                                sortByPing = sortByPing,
+                                onToggle = {
+                                    expandedGroups = if (expanded) {
+                                        expandedGroups - group.id
+                                    } else {
+                                        expandedGroups + group.id
+                                    }
+                                },
+                                onSync = {
+                                    if (group.id == PUBLIC_GROUP_ID) viewModel.syncPublicSub()
+                                    else viewModel.syncSubscription(group.groupKey)
+                                },
+                                onPingGroup = { viewModel.pingSubscription(group.groupKey) },
+                                onCancelPing = { viewModel.cancelPing() },
+                                onQrSub = { qrSub = it },
+                                onShareSub = { shareSubscription(context, it) },
+                                onDownloadSub = {
+                                    // The stored group key, not the localised label.
+                                    pendingDownload = group.groupKey
+                                    downloadLauncher.launch(
+                                        sanitizeFileName(group.name) + ".txt"
+                                    )
+                                },
+                                onEditSub = { editSub = it },
+                                onPinSub = { viewModel.togglePinSubscription(it) },
+                                onDeleteSub = { deleteSub = it },
+                                onToggleSort = { viewModel.toggleGroupSort(group.groupKey) }
+                            )
+                        }
+                        if (expanded) {
+                            if (shown.isEmpty()) {
+                                item(key = "empty:${group.id}") {
+                                    Text(
+                                        text = group.emptyText.ifBlank {
+                                            stringResource(R.string.group_empty)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                                    )
                                 }
-                            },
-                            onSync = {
-                                if (group.id == PUBLIC_GROUP_ID) viewModel.syncPublicSub()
-                                else viewModel.syncSubscription(group.groupKey)
-                            },
-                            onPingGroup = { viewModel.pingSubscription(group.groupKey) },
-                            onCancelPing = { viewModel.cancelPing() },
-                            onSelect = { viewModel.selectProfile(it) },
-                            onPing = { viewModel.pingProfile(it) },
-                            onDelete = { viewModel.deleteProfile(it) },
-                            onShare = { shareProfile = it },
-                            onQrSub = { qrSub = it },
-                            onShareSub = { shareSubscription(context, it) },
-                            onDownloadSub = {
-                                // The stored group key, not the localised label.
-                                pendingDownload = group.groupKey
-                                downloadLauncher.launch(
-                                    sanitizeFileName(group.name) + ".txt"
-                                )
-                            },
-                            onEditSub = { editSub = it },
-                            onPinSub = { viewModel.togglePinSubscription(it) },
-                            onDeleteSub = { deleteSub = it },
-                            onToggleSort = { viewModel.toggleGroupSort(group.groupKey) }
-                        )
+                            } else {
+                                items(
+                                    items = shown,
+                                    key = { profile -> "cfg:${group.id}:${profile.id}" }
+                                ) { profile ->
+                                    ConfigCard(
+                                        profile = profile,
+                                        ping = pings[profile.id],
+                                        selected = selectedId == profile.id,
+                                        flag = countryCodes[profile.address]
+                                            ?.let { com.aral.vpn.core.GeoIp.flagEmoji(it) },
+                                        onSelect = { viewModel.selectProfile(profile.id) },
+                                        onPing = { viewModel.pingProfile(profile.id) },
+                                        onDelete = { viewModel.deleteProfile(profile.id) },
+                                        onShare = { shareProfile = profile }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        FloatingActionButton(
+        ExtendedFloatingActionButton(
             onClick = { showAddSheet = true },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
         ) {
-            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_options))
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.add_options),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 
@@ -536,44 +590,6 @@ fun ConfigsScreen(
     }
 }
 
-/** Overflow menu in the Configs header: sync every subscription, add one. */
-@Composable
-private fun GroupMenuButton(
-    onSyncAll: () -> Unit,
-    syncAllEnabled: Boolean,
-    onAddSub: () -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(
-                Icons.Filled.MoreVert,
-                contentDescription = stringResource(R.string.more_options),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.sync)) },
-                leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-                enabled = syncAllEnabled,
-                onClick = {
-                    expanded = false
-                    onSyncAll()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.add_sub)) },
-                leadingIcon = { Icon(Icons.Filled.CloudSync, null) },
-                onClick = {
-                    expanded = false
-                    onAddSub()
-                }
-            )
-        }
-    }
-}
-
 @Composable
 private fun SheetOption(
     icon: ImageVector,
@@ -607,7 +623,7 @@ private fun SheetOption(
 }
 
 @Composable
-private fun GroupSection(
+private fun GroupHeader(
     group: ServerGroup,
     expanded: Boolean,
     syncing: Boolean,
@@ -615,18 +631,11 @@ private fun GroupSection(
     pinging: Boolean,
     pingEnabled: Boolean,
     pingProgress: Pair<Int, Int>,
-    selectedId: String?,
-    pings: Map<String, Int>,
-    countryCodes: Map<String, String>,
     sortByPing: Boolean,
     onToggle: () -> Unit,
     onSync: () -> Unit,
     onPingGroup: () -> Unit,
     onCancelPing: () -> Unit,
-    onSelect: (String) -> Unit,
-    onPing: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onShare: (ProxyProfile) -> Unit,
     onQrSub: (UserSubscription) -> Unit,
     onShareSub: (UserSubscription) -> Unit,
     onDownloadSub: (UserSubscription) -> Unit,
@@ -638,15 +647,14 @@ private fun GroupSection(
     var menuOpen by remember { mutableStateOf(false) }
     val sub = group.subscription
 
-    Column(Modifier.fillMaxWidth()) {
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-        ) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -707,7 +715,11 @@ private fun GroupSection(
                     sub?.let { SubscriptionUsage(it) }
                 }
                 if (group.syncable) {
-                    IconButton(onClick = onSync, enabled = syncEnabled || syncing) {
+                    IconButton(
+                        onClick = onSync,
+                        enabled = syncEnabled || syncing,
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         if (syncing) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
@@ -724,7 +736,8 @@ private fun GroupSection(
                     }
                     IconButton(
                         onClick = if (pinging) onCancelPing else onPingGroup,
-                        enabled = pingEnabled || pinging
+                        enabled = pingEnabled || pinging,
+                        modifier = Modifier.size(38.dp)
                     ) {
                         if (pinging) {
                             Icon(
@@ -745,7 +758,10 @@ private fun GroupSection(
                 }
                 if (sub != null) {
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             Icon(
                                 Icons.Filled.MoreVert,
                                 contentDescription = stringResource(R.string.more_options),
@@ -864,38 +880,5 @@ private fun GroupSection(
                     modifier = Modifier.size(22.dp)
                 )
             }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                if (group.profiles.isEmpty()) {
-                    Text(
-                        text = group.emptyText.ifBlank { stringResource(R.string.group_empty) },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                    )
-                } else {
-                    group.profiles.forEach { profile ->
-                        ConfigCard(
-                            profile = profile,
-                            ping = pings[profile.id],
-                            selected = selectedId == profile.id,
-                            flag = countryCodes[profile.address]
-                                ?.let { com.aral.vpn.core.GeoIp.flagEmoji(it) },
-                            onSelect = { onSelect(profile.id) },
-                            onPing = { onPing(profile.id) },
-                            onDelete = { onDelete(profile.id) },
-                            onShare = { onShare(profile) }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-            }
-        }
     }
 }

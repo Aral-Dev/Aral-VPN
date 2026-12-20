@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,9 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -111,6 +109,9 @@ import com.aral.vpn.fox.FoxState
 import com.aral.vpn.fox.FoxUsage
 import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
+import com.aral.vpn.ui.components.DepthSurface
+import com.aral.vpn.ui.components.GlassNavBar
+import com.aral.vpn.ui.components.GlassNavItem
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.ui.theme.AralSerif
 import com.aral.vpn.ui.theme.PingGreen
@@ -285,29 +286,34 @@ private fun FoxHeader(viewModel: AralViewModel, onExit: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
     ) {
         Image(
             painter = painterResource(id = R.drawable.aral_logo),
             contentDescription = stringResource(R.string.app_logo),
             modifier = Modifier
-                .size(32.dp)
+                .size(34.dp)
                 .clip(RoundedCornerShape(9.dp))
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = "FOX",
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = AralSerif)
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = AralSerif),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.fox_subtitle),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(Modifier.width(8.dp))
         AppSwitcher(foxActive = true, onSelect = { if (!it) onExit() })
-        Spacer(Modifier.width(2.dp))
+        Spacer(Modifier.width(6.dp))
         ThemeToggle(
             darkTheme = settings.darkTheme,
             onToggle = { viewModel.toggleTheme() }
@@ -317,44 +323,13 @@ private fun FoxHeader(viewModel: AralViewModel, onExit: () -> Unit) {
 
 @Composable
 private fun FoxBottomBar(selected: Int, onSelect: (Int) -> Unit) {
-    data class TabItem(val label: String, val icon: ImageVector)
-
     val tabs = listOf(
-        TabItem(stringResource(R.string.fox_tab_home), Icons.Filled.Home),
-        TabItem(stringResource(R.string.fox_tab_servers), Icons.Filled.Dns),
-        TabItem(stringResource(R.string.fox_tab_accounts), Icons.Filled.Person),
-        TabItem(stringResource(R.string.fox_tab_settings), Icons.Filled.Settings)
+        GlassNavItem(stringResource(R.string.fox_tab_home), Icons.Filled.Home),
+        GlassNavItem(stringResource(R.string.fox_tab_servers), Icons.Filled.Dns),
+        GlassNavItem(stringResource(R.string.fox_tab_accounts), Icons.Filled.Person),
+        GlassNavItem(stringResource(R.string.fox_tab_settings), Icons.Filled.Settings)
     )
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
-    ) {
-        tabs.forEachIndexed { index, item ->
-            NavigationBarItem(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                icon = {
-                    Icon(item.icon, contentDescription = item.label, modifier = Modifier.size(22.dp))
-                },
-                label = {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            )
-        }
-    }
+    GlassNavBar(items = tabs, selected = selected, onSelect = onSelect)
 }
 
 // ------------------------------------------------------------------- Home
@@ -423,12 +398,7 @@ private fun FoxHomeTab(
 
         // Firefox Account card.
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                )
-            ) {
+            DepthSurface(shape = RoundedCornerShape(20.dp), elevation = 8.dp) {
                 if (active == null) {
                     Column(
                         modifier = Modifier
@@ -565,19 +535,16 @@ private fun FoxHomeTab(
 
         // Current location.
         item {
-            Card(
+            DepthSurface(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenServers() }
+                elevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { onOpenServers() }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -610,12 +577,7 @@ private fun FoxHomeTab(
 
         // Live traffic.
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                )
-            ) {
+            DepthSurface(shape = RoundedCornerShape(20.dp), elevation = 8.dp) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1683,6 +1645,12 @@ private fun FoxSettingsTab(fox: FoxState, viewModel: AralViewModel) {
                                 value = dnsText,
                                 onValueChange = { dnsText = it },
                                 label = { Text(stringResource(R.string.fox_dns_custom)) },
+                                supportingText = {
+                                    Text(
+                                        text = stringResource(R.string.fox_dns_custom_hint),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
                                 enabled = editable,
                                 minLines = 3,
                                 maxLines = 6,
@@ -1769,14 +1737,14 @@ private fun FoxSettingsTab(fox: FoxState, viewModel: AralViewModel) {
                     FoxSwitchRow(
                         label = stringResource(R.string.fox_dark_theme),
                         checked = settings.darkTheme,
-                        onChange = { viewModel.toggleTheme() }
+                        onChange = { if (it != settings.darkTheme) viewModel.toggleTheme() }
                     )
                 }
             }
         }
 
         // ------------------------------------------------------- Logs + reset
-        item { FoxSectionTitle(stringResource(R.string.fox_tab_settings)) }
+        item { FoxSectionTitle(stringResource(R.string.fox_more)) }
         item {
             FoxCard {
                 Row(
@@ -1800,6 +1768,10 @@ private fun FoxSettingsTab(fox: FoxState, viewModel: AralViewModel) {
                 onClick = { resetAll() },
                 enabled = editable,
                 shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (saving) {
@@ -1867,11 +1839,9 @@ private fun FoxCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
+    DepthSurface(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-        ),
+        elevation = 6.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(content = content)
@@ -1900,14 +1870,17 @@ private fun FoxSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(enabled = enabled) { onChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
