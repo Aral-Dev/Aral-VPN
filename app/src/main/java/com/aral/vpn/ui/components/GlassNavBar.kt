@@ -1,8 +1,7 @@
 package com.aral.vpn.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
@@ -30,8 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 data class GlassNavItem(val label: String, val icon: ImageVector)
 
 /**
- * Floating glass bottom bar shared by ARAL and FOX. It sits above the system
- * navigation bar as a rounded pill with a soft shadow and an animated tinted
+ * Floating bottom bar shared by ARAL and FOX: a softly rounded pill that sits a
+ * few dp above the system navigation bar, with a gentle shadow and a warm tinted
  * capsule behind the active tab.
  */
 @Composable
@@ -55,20 +55,34 @@ fun GlassNavBar(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
     val haptic = LocalHapticFeedback.current
+    val barShape = RoundedCornerShape(28.dp)
+    val shadowTint = if (isDark) Color.Black else Color(0xFF5A3D27)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDark) 14.dp else 9.dp,
+                    shape = barShape,
+                    clip = false,
+                    ambientColor = shadowTint,
+                    spotColor = shadowTint
+                ),
+            shape = barShape,
             color = scheme.surface,
-            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
-            shadowElevation = 16.dp,
+            border = BorderStroke(
+                1.dp,
+                scheme.outline.copy(alpha = if (isDark) 0.50f else 0.72f)
+            ),
+            shadowElevation = 0.dp,
             tonalElevation = 0.dp
         ) {
             Row(
@@ -80,20 +94,21 @@ fun GlassNavBar(
             ) {
                 items.forEachIndexed { index, item ->
                     val active = index == selected
+                    val pillColor = if (isDark) scheme.primary else Color(0xFF916947)
                     val bg by animateColorAsState(
-                        targetValue = if (active) scheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-                        animationSpec = tween(durationMillis = 220),
+                        targetValue = if (active) pillColor.copy(alpha = if (isDark) 0.17f else 0.15f) else Color.Transparent,
+                        animationSpec = tween(durationMillis = 240),
                         label = "navBg"
                     )
                     val fg by animateColorAsState(
                         targetValue = if (active) scheme.primary else scheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = tween(durationMillis = 240),
                         label = "navFg"
                     )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (active) 1.1f else 1f,
-                        animationSpec = spring(dampingRatio = 0.5f, stiffness = 520f),
-                        label = "navScale"
+                    val iconSize by animateDpAsState(
+                        targetValue = if (active) 24.dp else 22.dp,
+                        animationSpec = tween(durationMillis = 240),
+                        label = "navIcon"
                     )
                     val interaction = remember { MutableInteractionSource() }
 
@@ -103,7 +118,7 @@ fun GlassNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .height(54.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(bg)
                             .clickable(
                                 interactionSource = interaction,
@@ -121,9 +136,7 @@ fun GlassNavBar(
                             imageVector = item.icon,
                             contentDescription = item.label,
                             tint = fg,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .scale(iconScale)
+                            modifier = Modifier.size(iconSize)
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(

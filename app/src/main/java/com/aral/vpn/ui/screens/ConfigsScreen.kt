@@ -51,8 +51,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -65,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -256,6 +259,17 @@ fun ConfigsScreen(
             // Page actions live on their own row so the title keeps full width.
             val testing = pingingAll || pingingSubName != null
             val syncAllEnabled = !syncingSubs && syncingSubName == null && !syncingPublic
+            val scheme = MaterialTheme.colorScheme
+            val isDark = scheme.background.luminance() < 0.5f
+            val actionShape = RoundedCornerShape(16.dp)
+            val actionColors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = scheme.surfaceVariant,
+                contentColor = scheme.onSurface
+            )
+            val actionBorder = BorderStroke(
+                1.dp,
+                scheme.outline.copy(alpha = if (isDark) 0.50f else 0.68f)
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -268,13 +282,16 @@ fun ConfigsScreen(
                         if (testing) viewModel.cancelPing() else viewModel.pingAll()
                     },
                     enabled = testing || profiles.isNotEmpty(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = actionShape,
                     colors = if (testing) ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                    ) else ButtonDefaults.filledTonalButtonColors(),
+                        containerColor = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer
+                    ) else actionColors,
+                    border = actionBorder,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
                 ) {
                     Icon(
                         imageVector = if (testing) Icons.Filled.Close else Icons.Filled.NetworkCheck,
@@ -291,9 +308,13 @@ fun ConfigsScreen(
                 }
                 FilledTonalButton(
                     onClick = { showAddSubDialog = true },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = actionShape,
+                    colors = actionColors,
+                    border = actionBorder,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CloudSync,
@@ -311,7 +332,11 @@ fun ConfigsScreen(
                 FilledTonalIconButton(
                     onClick = { viewModel.syncSubscriptions() },
                     enabled = syncAllEnabled,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = actionShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = scheme.surfaceVariant,
+                        contentColor = scheme.onSurface
+                    ),
                     modifier = Modifier.size(44.dp)
                 ) {
                     if (syncingSubs || syncingPublic || syncingSubName != null) {
@@ -472,20 +497,32 @@ fun ConfigsScreen(
             }
         }
 
+        val fabDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         ExtendedFloatingActionButton(
             onClick = { showAddSheet = true },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = if (fabDark) 8.dp else 5.dp,
+                pressedElevation = if (fabDark) 12.dp else 8.dp,
+                focusedElevation = if (fabDark) 8.dp else 5.dp,
+                hoveredElevation = if (fabDark) 9.dp else 6.dp
+            ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
+                .height(58.dp)
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = stringResource(R.string.add_options),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1
             )
         }

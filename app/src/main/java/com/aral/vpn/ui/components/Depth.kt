@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -31,34 +32,42 @@ fun DepthSurface(
     borderColor: Color? = null,
     content: @Composable () -> Unit
 ) {
-    val surface = MaterialTheme.colorScheme.surface
-    val isDark = surface.red < 0.5f
+    val scheme = MaterialTheme.colorScheme
+    val surface = scheme.surface
+    val isDark = scheme.background.luminance() < 0.5f
+    val shadowTint = if (isDark) Color.Black else Color(0xFF5A3D27)
     Box(
         modifier = modifier
-            .shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(
+                elevation = if (isDark) elevation else elevation * 0.72f,
+                shape = shape,
+                clip = false,
+                ambientColor = shadowTint,
+                spotColor = shadowTint
+            )
             .clip(shape)
             .background(surface)
             .drawBehind {
-                // face: light sheen at top, accent tint at the bottom
+                // face: soft light sheen at top, faint accent tint at the bottom
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (isDark) 0.07f else 0.55f),
+                        0f to Color.White.copy(alpha = if (isDark) 0.065f else 0.42f),
                         0.55f to Color.Transparent,
-                        1f to accent.copy(alpha = if (isDark) 0.07f else 0.04f)
+                        1f to accent.copy(alpha = if (isDark) 0.055f else 0.025f)
                     )
                 )
                 val outline = shape.createOutline(size, layoutDirection, this)
-                // rim highlight along the edge, following the real corner radius
+                // fine rim highlight along the edge, following the real corner radius
                 drawOutline(
                     outline = outline,
-                    color = Color.White.copy(alpha = if (isDark) 0.14f else 0.8f),
+                    color = Color.White.copy(alpha = if (isDark) 0.10f else 0.55f),
                     style = Stroke(width = 1.dp.toPx())
                 )
                 if (borderColor != null) {
                     drawOutline(
                         outline = outline,
                         color = borderColor,
-                        style = Stroke(width = 1.5.dp.toPx())
+                        style = Stroke(width = 1.25.dp.toPx())
                     )
                 }
             }

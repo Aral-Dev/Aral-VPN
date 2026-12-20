@@ -1,0 +1,165 @@
+package com.aral.vpn.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
+
+private const val TWO_PI = (2.0 * PI).toFloat()
+/** One very slow, calm turn every 78 seconds. */
+private const val AUTO_SPIN = TWO_PI / 78f
+private const val MIN_PITCH = -0.30f
+private const val MAX_PITCH = 0.62f
+
+/** Rotation and drag state of the Home globe. */
+@Stable
+class GlobeState internal constructor() {
+    internal var yaw by mutableFloatStateOf(0.32f)
+    internal var pitch by mutableFloatStateOf(0.18f)
+    internal var velocity by mutableFloatStateOf(0f)
+    internal var dragging by mutableStateOf(false)
+
+    internal fun beginDrag() {
+        dragging = true
+        velocity = 0f
+    }
+
+    internal fun dragBy(dxPx: Float, dyPx: Float, radiusPx: Float) {
+        yaw = wrapAngle(yaw + dxPx / radiusPx)
+        pitch = (pitch + dyPx / radiusPx * 0.62f).coerceIn(MIN_PITCH, MAX_PITCH)
+    }
+
+    internal fun endDrag(velocityXPxPerSec: Float, radiusPx: Float) {
+        dragging = false
+        velocity = (velocityXPxPerSec / radiusPx * 0.70f).coerceIn(-2.2f, 2.2f)
+    }
+}
+
+@Composable
+fun rememberGlobeState(): GlobeState = remember { GlobeState() }
+
+private fun wrapAngle(angle: Float): Float {
+    var a = angle % TWO_PI
+    if (a > PI) a -= TWO_PI
+    if (a < -PI) a += TWO_PI
+    return a
+}
+
+/**
+ * Clean, slow globe behind the Home UI. Visible in both themes: a dark warm
+ * sphere with soft gold coastlines at night, a light ivory sphere with warm
+ * brown coastlines in day mode. Drag the globe to turn it; inertia settles
+ * back into the slow automatic spin.
+ */
+@Composable
+fun HomeGlobe(
+    center: Offset?,
+    radiusPx: Float,
+    state: GlobeState,
+    modifier: Modifier = Modifier
+) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val palette = remember(dark) { globePalette(dark) }
+    val scratch = remember { FloatArray(WORLD_COASTLINES.maxOf { it.size }) }
+
+    LaunchedEffect(state) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (last != 0L) {
+                    val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+                    if (!state.dragging) {
+                        state.yaw = wrapAngle(state.yaw + (AUTO_SPIN + state.velocity) * dt)
+                        state.velocity *= exp(-1.7f * dt)
+                        if (abs(state.velocity) < 0.0015f) state.velocity = 0f
+                    }
+                }
+                last = now
+            }
+        }
+    }
+
+    Canvas(modifier.fillMaxSize()) {
+        val fallback = Offset(size.width / 2f, size.height * 0.28f)
+        val globeCenter = center ?: fallback
+        val radius = if (radiusPx > 0f) radiusPx else size.width * 0.39f
+        drawGlobeBackground(globeCenter, radius, palette)
+        drawGlobeSphere(globeCenter, radius, palette)
+        drawContinents(globeCenter, radius, state.yaw, state.pitch, palette, scratch)
+        drawGlobeFinish(globeCenter, radius, palette)
+    }
+}
+
+/** Lets the user turn the globe by dragging inside its circle without blocking scroll or taps. */
+@Composable
+fun Modifier.globeDrag(state: GlobeState, center: Offset?, radiusPx: Float): Modifier {
+    val slop = with(LocalDensity.current) { 10.dp.toPx() }
+    return pointerInput(state, center, radiusPx, slop) {
+        if (center == null || radiusPx <= 0f) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if ((down.position - center).getDistance() > radiusPx * 1.06f) {
+                return@awaitEachGesture
+            }
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var axis = 0
+            var totalX = 0f
+            var totalY = 0f
+            var dragging = false
+            var pressed = true
+            try {
+                while (pressed) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        pressed = false
+                        if (dragging) {
+                            state.endDrag(tracker.calculateVelocity().x, radiusPx)
+                            dragging = false
+                        }
+                    } else {
+                        val dx = change.positionChange().x
+                        val dy = change.positionChange().y
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        totalX += dx
+                        totalY += dy
+                        if (axis == 0 && hypot(totalX, totalY) > slop) {
+                            axis = if (abs(totalX) > abs(totalY)) 1 else 2
+                            if (axis == 1) {
+                                state.beginDrag()
+                                dragging = true
+                            }
+                        }
+                        if (axis == 1) state.dragBy(dx, dy, radiusPx)
+                    }
+                }
+            } finally {
+                if (dragging) state.endDrag(0f, radiusPx)
+            }
+        }
+    }
+}

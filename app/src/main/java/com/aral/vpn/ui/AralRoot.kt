@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aral.vpn.R
 import com.aral.vpn.ui.components.GlassNavBar
@@ -84,7 +86,7 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
 
         Crossfade(
             targetState = showFox,
-            animationSpec = tween(durationMillis = 260),
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
             label = "apps"
         ) { fox ->
             if (fox) {
@@ -100,11 +102,15 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
                         targetState = selectedTab,
                         transitionSpec = {
                             val forward = targetState > initialState
-                            (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { width ->
-                                if (forward) width / 10 else -width / 10
+                            val enter = tween<Float>(durationMillis = 300, easing = FastOutSlowInEasing)
+                            val exit = tween<Float>(durationMillis = 210, easing = FastOutSlowInEasing)
+                            val slideIn = tween<IntOffset>(durationMillis = 320, easing = FastOutSlowInEasing)
+                            val slideOut = tween<IntOffset>(durationMillis = 250, easing = FastOutSlowInEasing)
+                            (fadeIn(enter) + slideInHorizontally(slideIn) { width ->
+                                if (forward) width / 14 else -width / 14
                             }) togetherWith
-                                (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { width ->
-                                    if (forward) -width / 12 else width / 12
+                                (fadeOut(exit) + slideOutHorizontally(slideOut) { width ->
+                                    if (forward) -width / 16 else width / 16
                                 })
                         },
                         label = "tabs"

@@ -56,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,9 +78,10 @@ import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
-import com.aral.vpn.ui.components.ConnectedBackdrop
-import com.aral.vpn.ui.components.connectionSpeedFactor
 import com.aral.vpn.ui.components.ConnectionGraphCard
+import com.aral.vpn.ui.components.HomeGlobe
+import com.aral.vpn.ui.components.globeDrag
+import com.aral.vpn.ui.components.rememberGlobeState
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.StatusChip
 import com.aral.vpn.ui.components.ThemeToggle
@@ -146,18 +149,27 @@ fun HomeScreen(
 
     // Window positions of the backdrop root and the connect button, used to centre the globe on it.
     var rootInWindow by remember { mutableStateOf(Offset.Zero) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var buttonCenterInWindow by remember { mutableStateOf<Offset?>(null) }
     val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
+    val globeState = rememberGlobeState()
+    val density = LocalDensity.current
+    val maxGlobeRadius = with(density) { 148.dp.toPx() }
+    val globeRadiusPx = if (rootSize.width == 0) 0f else minOf(rootSize.width * 0.39f, maxGlobeRadius)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { rootInWindow = it.positionInWindow() }
+            .onGloballyPositioned {
+                rootInWindow = it.positionInWindow()
+                rootSize = it.size
+            }
+            .globeDrag(globeState, globeCenter, globeRadiusPx)
     ) {
-    ConnectedBackdrop(
-        visible = connState == ConnState.CONNECTED,
-        globeCenter = globeCenter,
-        speedFactor = connectionSpeedFactor(selectedProfile?.let { pings[it.id] })
+    HomeGlobe(
+        center = globeCenter,
+        radiusPx = globeRadiusPx,
+        state = globeState
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

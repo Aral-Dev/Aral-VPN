@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,15 +101,18 @@ fun ConfigCard(
     flag: String? = null
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
+    val selectedTint = if (isDark) Color(0xFF66B985) else Color(0xFF3E8E5C)
+    val idleBorder = scheme.outline.copy(alpha = if (isDark) 0.48f else 0.62f)
     DepthSurface(
-        shape = RoundedCornerShape(18.dp),
-        elevation = if (selected) 14.dp else 8.dp,
-        accent = if (selected) PingGreen else scheme.primary,
-        borderColor = if (selected) PingGreen.copy(alpha = 0.5f)
-        else scheme.outline.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(19.dp),
+        elevation = if (selected) 11.dp else 7.dp,
+        accent = if (selected) selectedTint else scheme.primary,
+        borderColor = if (selected) selectedTint.copy(alpha = if (isDark) 0.52f else 0.48f)
+        else idleBorder,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier

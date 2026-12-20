@@ -24,8 +24,8 @@ private val DarkColors = darkColorScheme(
     onSurfaceVariant = AralSand,
     error = PingRed,
     onError = AralInk,
-    outline = AralBrownDark,
-    outlineVariant = Color(0xFF3A2C21),
+    outline = Color(0xFF6A5040),
+    outlineVariant = Color(0xFF3B2D22),
     surfaceTint = Color.Transparent
 )
 
@@ -36,7 +36,7 @@ private val LightColors = lightColorScheme(
     onPrimaryContainer = AralInk,
     secondary = AralBrown,
     onSecondary = AralCream,
-    secondaryContainer = AralCream,
+    secondaryContainer = Color(0xFFEFE1CF),
     onSecondaryContainer = AralBrownDark,
     background = AralCream,
     onBackground = AralInk,
@@ -46,7 +46,7 @@ private val LightColors = lightColorScheme(
     onSurfaceVariant = Color(0xFF6B4E38),
     error = Color(0xFFB3261E),
     onError = Color.White,
-    outline = AralSand,
+    outline = Color(0xFFC4A382),
     outlineVariant = Color(0xFFE2D0BA),
     surfaceTint = Color.Transparent
 )
