@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -65,6 +67,15 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Points kept for the home-screen connection graph. */
         const val SPEED_SAMPLES = 48
+    }
+
+    /**
+     * Unit test / native failures must never take down the app. Every launch
+     * below reports the problem in the UI and keeps the app alive.
+     */
+    private val crashGuard = CoroutineExceptionHandler { _, t ->
+        runCatching { AralCoreManager.appendLog("ui error: ${t.message}") }
+        _message.value = t.message ?: "Unexpected error"
     }
 
     private val appContext: Application = getApplication()
@@ -156,6 +167,19 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private var sitePingJob: Job? = null
     private var geoJob: Job? = null
     private val geoAttempted = mutableSetOf<String>()
+
+    /** Individual manual ping jobs, one per config (a new tap replaces the old). */
+    private val manualPingJobs = mutableMapOf<String, Job>()
+
+    /**
+     * Incremented whenever running pings are cancelled. A job whose generation
+     * is stale never touches the shared flags again, so a cancelled test can
+     * never unlock/lock or overwrite the state of a newer one.
+     */
+    private var pingGeneration = 0
+
+    private fun safeLaunch(block: suspend CoroutineScope.() -> Unit): Job =
+        viewModelScope.launch(crashGuard, block = block)
 
     // -------------------------------------------------------- service events
 
@@ -297,17 +321,24 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             missing.forEach { geoAttempted.remove(it) }
             return
         }
-        geoJob = viewModelScope.launch {
-            missing.chunked(4).forEach { batch ->
-                val found = coroutineScope {
-                    batch.map { address ->
-                        async(Dispatchers.IO) { address to GeoIp.lookup(address) }
-                    }.awaitAll()
-                }.mapNotNull { (address, country) -> country?.let { address to it.code } }
-                if (found.isNotEmpty()) {
-                    _countryCodes.value = _countryCodes.value + found.toMap()
-                    store.saveGeoCache(_countryCodes.value)
+        geoJob = safeLaunch {
+            try {
+                missing.chunked(4).forEach { batch ->
+                    val found = coroutineScope {
+                        batch.map { address ->
+                            async(Dispatchers.IO) {
+                                runCatching { GeoIp.lookup(address) }.getOrNull()?.let { address to it }
+                            }
+                        }.awaitAll()
+                    }.mapNotNull { pair -> pair?.let { (address, country) -> address to country.code } }
+                    if (found.isNotEmpty()) {
+                        _countryCodes.value = _countryCodes.value + found.toMap()
+                        store.saveGeoCache(_countryCodes.value)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
         }
     }
@@ -335,16 +366,26 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             postMessage(appContext.getString(R.string.error_no_configs))
             return
         }
+        // Stop bulk ping work before the core starts; a running delay test
+        // and a starting tunnel must not overlap on the native core.
+        stopAllPingWork()
         _connState.value = ConnState.CONNECTING
-        AralVpnService.start(appContext, AralVpnService.ACTION_CONNECT)
+        val started = runCatching {
+            AralVpnService.start(appContext, AralVpnService.ACTION_CONNECT)
+        }.isSuccess
+        if (!started) {
+            _connState.value = ConnState.DISCONNECTED
+            postMessage(appContext.getString(R.string.error_connect_timeout))
+            return
+        }
         // Connecting watchdog (15s; Fox may need longer to wake Mozilla).
         val connectTimeout = if (_selectedProfile.value?.protocol == "fox") 60_000L else 15_000L
-        viewModelScope.launch {
+        safeLaunch {
             delay(connectTimeout)
             if (_connState.value == ConnState.CONNECTING) {
                 _connState.value = ConnState.DISCONNECTED
                 postMessage(appContext.getString(R.string.error_connect_timeout))
-                AralVpnService.start(appContext, AralVpnService.ACTION_DISCONNECT)
+                runCatching { AralVpnService.start(appContext, AralVpnService.ACTION_DISCONNECT) }
             }
         }
     }
@@ -634,33 +675,74 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
      * Real ping through the node itself (v2rayNG style): the core builds a
      * minimal config for the profile and times an HTTP request through it.
      */
+    /**
+     * Manual ping of one config. It always works, even while a bulk or fastest
+     * test is running: tapping the same config again simply restarts its test.
+     */
     fun pingProfile(id: String) {
         val profile = _profiles.value.firstOrNull { it.id == id } ?: return
-        viewModelScope.launch {
+        manualPingJobs[id]?.cancel()
+        val job = safeLaunch {
             _pings.value = _pings.value + (id to AralCoreManager.PING_TESTING)
-            val ms = withContext(Dispatchers.IO) {
-                AralCoreManager.measureDelay(profile, _settings.value, _settings.value.testUrl)
+            var ms = AralCoreManager.PING_FAIL
+            try {
+                ms = withContext(Dispatchers.IO) {
+                    AralCoreManager.measureDelay(profile, _settings.value, _settings.value.testUrl)
+                }.toInt()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                ms = AralCoreManager.PING_FAIL
+            } finally {
+                _pings.value = _pings.value + (id to ms)
+                manualPingJobs.remove(id)
             }
-            _pings.value = _pings.value + (id to ms.toInt())
         }
+        manualPingJobs[id] = job
+    }
+
+    /** Cancels every running peek at the core and resets flags (no message). */
+    private fun stopAllPingWork() {
+        pingGeneration++
+        pingJob?.cancel()
+        fastestJob?.cancel()
+        sitePingJob?.cancel()
+        pingJob = null
+        fastestJob = null
+        sitePingJob = null
+        _pingAllRunning.value = false
+        _pingingSubName.value = null
+        _fastestRunning.value = false
+        _sitePingRunning.value = false
+        _pings.value = _pings.value.filterValues { it != AralCoreManager.PING_TESTING }
+        _sitePings.value = _sitePings.value.filterValues { it != AralCoreManager.PING_TESTING }
+        _pingProgress.value = 0 to 0
     }
 
     fun pingAll() {
-        if (_pingAllRunning.value || _pingingSubName.value != null) return
-        pingJob = viewModelScope.launch {
+        // Never lock the user out: starting a new bulk test replaces any old one.
+        stopAllPingWork()
+        val generation = pingGeneration
+        pingJob = safeLaunch {
             _pingAllRunning.value = true
             try {
                 testInWaves(_profiles.value)
                 // Sort every group by its fresh results once the test is over.
-                _sortedGroups.value = _sortedGroups.value + _profiles.value
-                    .map { if (it.source == "manual") "manual" else it.groupName }
-                    .filter { it.isNotBlank() }
+                if (generation == pingGeneration) {
+                    _sortedGroups.value = _sortedGroups.value + _profiles.value
+                        .map { if (it.source == "manual") "manual" else it.groupName }
+                        .filter { it.isNotBlank() }
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: Throwable) {
+                // A failed wave never crashes; results collected so far remain.
             } finally {
-                _pingAllRunning.value = false
-                _pingProgress.value = 0 to 0
-                pingJob = null
+                if (generation == pingGeneration) {
+                    _pingAllRunning.value = false
+                    _pingProgress.value = 0 to 0
+                    pingJob = null
+                }
             }
         }
     }
@@ -691,7 +773,13 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
             val wave = coroutineScope {
                 batch.map { p ->
-                    async(Dispatchers.IO) { p to measureDelayMs(p) }
+                    async(Dispatchers.IO) {
+                        // Any failure inside a single test is that config's ping
+                        // failure, not a crash of the whole batch.
+                        val ms = runCatching { measureDelayMs(p) }
+                            .getOrDefault(AralCoreManager.PING_FAIL)
+                        p to ms
+                    }
                 }.awaitAll()
             }
             results += wave
@@ -710,39 +798,34 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
      * abort them instead of waiting for the whole list.
      */
     fun cancelPing() {
-        pingJob?.cancel()
-        fastestJob?.cancel()
-        sitePingJob?.cancel()
-        pingJob = null
-        fastestJob = null
-        sitePingJob = null
-        _pingAllRunning.value = false
-        _pingingSubName.value = null
-        _fastestRunning.value = false
-        _sitePingRunning.value = false
-        _pings.value = _pings.value.filterValues { it != AralCoreManager.PING_TESTING }
-        _sitePings.value = _sitePings.value.filterValues { it != AralCoreManager.PING_TESTING }
-        _pingProgress.value = 0 to 0
+        stopAllPingWork()
         postMessage(appContext.getString(R.string.ping_cancelled))
     }
 
     /** Pings only the configs that belong to one subscription group. */
     fun pingSubscription(name: String) {
-        if (_pingingSubName.value != null || _pingAllRunning.value) return
         val targets = _profiles.value.filter { it.source == "sub" && it.groupName == name }
         if (targets.isEmpty()) return
-        pingJob = viewModelScope.launch {
+        // A user request for one group replaces whatever test was running.
+        stopAllPingWork()
+        val generation = pingGeneration
+        pingJob = safeLaunch {
             _pingingSubName.value = name
             try {
                 testInWaves(targets)
                 // The user asked for the list to tidy itself after a test.
-                _sortedGroups.value = _sortedGroups.value + name
+                if (generation == pingGeneration) {
+                    _sortedGroups.value = _sortedGroups.value + name
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: Throwable) {
             } finally {
-                _pingingSubName.value = null
-                _pingProgress.value = 0 to 0
-                pingJob = null
+                if (generation == pingGeneration) {
+                    _pingingSubName.value = null
+                    _pingProgress.value = 0 to 0
+                    pingJob = null
+                }
             }
         }
     }
@@ -757,13 +840,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
      * This is the one-tap "best server" flow other clients ship.
      */
     fun autoSelectFastest() {
-        if (_fastestRunning.value || _pingAllRunning.value) return
         val targets = _profiles.value
         if (targets.isEmpty()) {
             postMessage(appContext.getString(R.string.error_no_configs))
             return
         }
-        fastestJob = viewModelScope.launch {
+        stopAllPingWork()
+        val generation = pingGeneration
+        fastestJob = safeLaunch {
             _fastestRunning.value = true
             try {
                 var best: ProxyProfile? = null
@@ -775,30 +859,37 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val winner = best
-                if (winner != null) {
-                    selectProfile(winner.id)
-                    postMessage(
-                        appContext.getString(R.string.fastest_selected, winner.name, bestMs)
-                    )
-                } else {
-                    postMessage(appContext.getString(R.string.fastest_failed))
+                if (generation == pingGeneration) {
+                    if (winner != null) {
+                        selectProfile(winner.id)
+                        postMessage(
+                            appContext.getString(R.string.fastest_selected, winner.name, bestMs)
+                        )
+                    } else {
+                        postMessage(appContext.getString(R.string.fastest_failed))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (t: Throwable) {
+                postMessage(appContext.getString(R.string.fastest_failed))
             } finally {
-                _fastestRunning.value = false
-                _pingProgress.value = 0 to 0
-                fastestJob = null
+                if (generation == pingGeneration) {
+                    _fastestRunning.value = false
+                    _pingProgress.value = 0 to 0
+                    fastestJob = null
+                }
             }
         }
     }
 
     fun pingSites() {
-        if (_sitePingRunning.value) return
         val profile = _selectedProfile.value
             ?: _profiles.value.firstOrNull()
             ?: run { postMessage(appContext.getString(R.string.error_no_configs)); return }
-        sitePingJob = viewModelScope.launch {
+        stopAllPingWork()
+        val generation = pingGeneration
+        sitePingJob = safeLaunch {
             _sitePingRunning.value = true
             try {
                 val results = mutableMapOf<String, Int>()
@@ -806,16 +897,21 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     ensureActive()
                     _sitePings.value = results.toMap() + (name to AralCoreManager.PING_TESTING)
                     val ms = withContext(Dispatchers.IO) {
-                        AralCoreManager.measureDelay(profile, _settings.value, url)
+                        runCatching {
+                            AralCoreManager.measureDelay(profile, _settings.value, url)
+                        }.getOrDefault(AralCoreManager.PING_FAIL.toLong())
                     }
                     results[name] = ms.toInt()
                     _sitePings.value = results.toMap()
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: Throwable) {
             } finally {
-                _sitePingRunning.value = false
-                sitePingJob = null
+                if (generation == pingGeneration) {
+                    _sitePingRunning.value = false
+                    sitePingJob = null
+                }
             }
         }
     }

@@ -84,16 +84,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -112,7 +117,10 @@ import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.GlassNavBar
 import com.aral.vpn.ui.components.GlassNavItem
+import com.aral.vpn.ui.components.HomeGlobe
 import com.aral.vpn.ui.components.ThemeToggle
+import com.aral.vpn.ui.components.globeDrag
+import com.aral.vpn.ui.components.rememberGlobeState
 import com.aral.vpn.ui.theme.AralSerif
 import com.aral.vpn.ui.theme.PingGreen
 import com.aral.vpn.ui.theme.PingYellow
@@ -358,6 +366,30 @@ private fun FoxHomeTab(
         }
     }
 
+    // Same living globe as the ARAL Home tab, centred on the Fox connect button.
+    var rootInWindow by remember { mutableStateOf(Offset.Zero) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var buttonCenterInWindow by remember { mutableStateOf<Offset?>(null) }
+    val globeState = rememberGlobeState()
+    val density = LocalDensity.current
+    val globeRadiusPx = if (rootSize.width == 0) 0f
+    else minOf(rootSize.width * 0.39f, with(density) { 148.dp.toPx() })
+    val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned {
+                rootInWindow = it.positionInWindow()
+                rootSize = it.size
+            }
+            .globeDrag(globeState, globeCenter, globeRadiusPx)
+    ) {
+    HomeGlobe(
+        center = globeCenter,
+        radiusPx = globeRadiusPx,
+        state = globeState
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
@@ -519,7 +551,20 @@ private fun FoxHomeTab(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                ConnectButton(state = connState, seconds = seconds) { onToggle() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            val origin = coords.positionInWindow()
+                            buttonCenterInWindow = origin + Offset(
+                                coords.size.width / 2f,
+                                coords.size.height / 2f
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    ConnectButton(state = connState, seconds = seconds) { onToggle() }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = stringResource(
@@ -620,6 +665,7 @@ private fun FoxHomeTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
     }
 }
 
@@ -729,7 +775,8 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     }
 
     fun testAll() {
-        if (pinging) return
+        // Manual ping always works: while a test is running, FoxManager queues
+        // one fresh pass right after it instead of ignoring the tap.
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { FoxManager.testLocations() }
@@ -759,7 +806,7 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
             FoxSortButton(sortMode) { sortMode = it }
             FilledTonalIconButton(
                 onClick = { testAll() },
-                enabled = !pinging && fox.running,
+                enabled = fox.running,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.size(48.dp)
             ) {

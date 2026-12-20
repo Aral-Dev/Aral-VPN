@@ -130,11 +130,18 @@ fun HomeScreen(
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        val intent: Intent? = VpnService.prepare(context)
-        if (intent != null) {
-            vpnLauncher.launch(intent)
-        } else {
-            viewModel.connect()
+        try {
+            val intent: Intent? = VpnService.prepare(context)
+            if (intent != null) {
+                vpnLauncher.launch(intent)
+            } else {
+                viewModel.connect()
+            }
+        } catch (t: Throwable) {
+            viewModel.postMessage(
+                context.getString(R.string.engine_failed) +
+                    (t.message?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+            )
         }
     }
 

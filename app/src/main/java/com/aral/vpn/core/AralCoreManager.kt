@@ -48,6 +48,15 @@ object AralCoreManager {
 
     private val initialized = AtomicBoolean(false)
 
+    /**
+     * The native core (libv2ray) shares global state between startLoop and
+     * measureOutboundDelay. Running a delay test at the exact moment a VPN
+     * starts (or two tests at the same moment) could crash or hang the app.
+     * Every native call is therefore serialized behind this lock and all
+     * failures are swallowed and reported as a failed ping.
+     */
+    private val nativeLock = java.util.concurrent.locks.ReentrantLock()
+
     /** In-memory ring buffer shown by the in-app log viewer. */
     private val logBuffer = ArrayDeque<String>()
     private const val LOG_MAX = 200
@@ -150,7 +159,12 @@ object AralCoreManager {
             return false
         }
         return try {
-            controller.startLoop(config, tunFd)
+            nativeLock.lock()
+            try {
+                controller.startLoop(config, tunFd)
+            } finally {
+                nativeLock.unlock()
+            }
             if (!isRunning) {
                 lastError = "core failed to start"
                 appendLog("core start FAILED: $lastError")
@@ -169,7 +183,12 @@ object AralCoreManager {
     @Synchronized
     fun stopCoreLoop() {
         try {
-            if (isRunning) controller.stopLoop()
+            nativeLock.lock()
+            try {
+                if (isRunning) controller.stopLoop()
+            } finally {
+                nativeLock.unlock()
+            }
         } catch (t: Throwable) {
             appendLog("core stop error: ${t.message}")
         }
@@ -222,7 +241,11 @@ object AralCoreManager {
         // The SOCKS port is reserved for the whole test: two parallel tests must
         // never be handed the same loopback port, or the later one dies with
         // "address already in use" — that was why long lists failed near the end.
-        val port = LocalPortPool.acquire()
+        val port = try {
+            LocalPortPool.acquire()
+        } catch (t: Throwable) {
+            return PING_FAIL.toLong()
+        }
         try {
             // Three attempts with growing backoff: a node that is fine but had a
             // cold handshake or a torn-down previous instance still gets a fair
@@ -230,7 +253,21 @@ object AralCoreManager {
             repeat(3) { attempt ->
                 val ms = try {
                     val config = AralConfigManager.buildSpeedtestConfig(profile, settings, port)
-                    Libv2ray.measureOutboundDelay(config, url)
+                    val nativeResult = try {
+                        nativeLock.lockInterruptibly()
+                        try {
+                            Libv2ray.measureOutboundDelay(config, url)
+                        } finally {
+                            nativeLock.unlock()
+                        }
+                    } catch (t: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw t
+                    } catch (t: Throwable) {
+                        appendLog("delay test error (${profile.name}): ${t.message}")
+                        -1L
+                    }
+                    nativeResult
                 } catch (t: Throwable) {
                     appendLog("delay test error (${profile.name}): ${t.message}")
                     -1L
@@ -238,9 +275,11 @@ object AralCoreManager {
                 if (ms > 0) return ms
                 if (attempt < 2) runCatching { Thread.sleep(150L + attempt * 350L) }
             }
-            return -1L
+            return PING_FAIL.toLong()
+        } catch (t: Throwable) {
+            return PING_FAIL.toLong()
         } finally {
-            LocalPortPool.release(port)
+            runCatching { LocalPortPool.release(port) }
         }
     }
 

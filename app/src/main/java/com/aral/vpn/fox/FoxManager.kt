@@ -560,22 +560,42 @@ object FoxManager {
      * The results land in [state] through [refresh]. Returns false when a
      * test is already running.
      */
+    @Volatile
+    private var pingAgain = false
+
     @Synchronized
     fun testLocations(): Boolean {
-        if (_pinging.value) return false
-        _pinging.value = true
-        try {
-            request(
-                "POST", "/api/locations/ping",
-                JSONObject().put("fresh", true),
-                slowHttp
-            )
-            lastPingAt = System.currentTimeMillis()
-            refresh()
+        // A manual tap while the automatic test is running is never ignored:
+        // it schedules one fresh pass right after the current one.
+        if (_pinging.value) {
+            pingAgain = true
             return true
-        } finally {
-            _pinging.value = false
         }
+        _pinging.value = true
+        var failure: Throwable? = null
+        try {
+            do {
+                pingAgain = false
+                try {
+                    request(
+                        "POST", "/api/locations/ping",
+                        JSONObject().put("fresh", true),
+                        slowHttp
+                    )
+                    lastPingAt = System.currentTimeMillis()
+                } catch (t: Throwable) {
+                    failure = t
+                    break
+                }
+                runCatching { refresh() }
+            } while (pingAgain)
+        } finally {
+            pingAgain = false
+            _pinging.value = false
+            runCatching { refresh() }
+        }
+        failure?.let { throw it }
+        return true
     }
 
     // ---------------------------------------------------------------- settings

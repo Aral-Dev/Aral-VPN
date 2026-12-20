@@ -430,7 +430,9 @@ fun ConfigsScreen(
                                 else syncingSubName == group.groupKey,
                                 syncEnabled = syncingSubName == null && !syncingSubs && !syncingPublic,
                                 pinging = pingingSubName == group.groupKey,
-                                pingEnabled = pingingSubName == null && !pingingAll,
+                                // Group ping is never locked: a tap replaces any
+                                // running test instead of being ignored.
+                                pingEnabled = true,
                                 pingProgress = if (pingingSubName == group.groupKey) pingProgress else 0 to 0,
                                 sortByPing = sortByPing,
                                 onToggle = {

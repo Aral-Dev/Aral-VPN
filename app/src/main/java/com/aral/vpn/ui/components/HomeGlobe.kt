@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,13 +49,16 @@ class GlobeState internal constructor() {
     }
 
     internal fun dragBy(dxPx: Float, dyPx: Float, radiusPx: Float) {
+        if (radiusPx <= 0f) return
         yaw = wrapAngle(yaw + dxPx / radiusPx)
         pitch = (pitch + dyPx / radiusPx * 0.62f).coerceIn(MIN_PITCH, MAX_PITCH)
     }
 
     internal fun endDrag(velocityXPxPerSec: Float, radiusPx: Float) {
         dragging = false
-        velocity = (velocityXPxPerSec / radiusPx * 0.70f).coerceIn(-2.2f, 2.2f)
+        velocity = if (radiusPx > 0f) {
+            (velocityXPxPerSec / radiusPx * 0.70f).coerceIn(-2.2f, 2.2f)
+        } else 0f
     }
 }
 
@@ -79,18 +83,23 @@ fun HomeGlobe(
     center: Offset?,
     radiusPx: Float,
     state: GlobeState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    drawBackground: Boolean = true
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val palette = remember(dark) { globePalette(dark) }
     val scratch = remember { FloatArray(WORLD_COASTLINES.maxOf { it.size }) }
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
 
     LaunchedEffect(state) {
         var last = 0L
         while (true) {
             withFrameNanos { now ->
                 if (last != 0L) {
-                    val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+                    // Clamp long pauses (screen off, app in background) so the
+                    // globe never jumps after the UI resumes.
+                    val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     if (!state.dragging) {
                         state.yaw = wrapAngle(state.yaw + (AUTO_SPIN + state.velocity) * dt)
                         state.velocity *= exp(-1.7f * dt)
@@ -102,14 +111,22 @@ fun HomeGlobe(
         }
     }
 
+    val fallback = Offset(0f, 0f)
+    if (drawBackground) {
+        // Static layer: it never reads the rotation state, so the full-screen
+        // gradient is drawn once instead of every frame.
+        Canvas(modifier.fillMaxSize()) {
+            val c = center ?: Offset(size.width / 2f, size.height * 0.28f)
+            val r = if (radiusPx > 0f) radiusPx else size.width * 0.39f
+            drawGlobeBackground(c, r, palette)
+        }
+    }
     Canvas(modifier.fillMaxSize()) {
-        val fallback = Offset(size.width / 2f, size.height * 0.28f)
-        val globeCenter = center ?: fallback
-        val radius = if (radiusPx > 0f) radiusPx else size.width * 0.39f
-        drawGlobeBackground(globeCenter, radius, palette)
-        drawGlobeSphere(globeCenter, radius, palette)
-        drawContinents(globeCenter, radius, state.yaw, state.pitch, palette, scratch)
-        drawGlobeFinish(globeCenter, radius, palette)
+        val c = center ?: (if (fallback == Offset.Zero) Offset(size.width / 2f, size.height * 0.28f) else fallback)
+        val r = if (radiusPx > 0f) radiusPx else size.width * 0.39f
+        drawGlobeSphere(c, r, palette)
+        drawContinents(c, r, state.yaw, state.pitch, palette, scratch, linePath, fillPath)
+        drawGlobeFinish(c, r, palette)
     }
 }
 
@@ -121,7 +138,8 @@ fun Modifier.globeDrag(state: GlobeState, center: Offset?, radiusPx: Float): Mod
         if (center == null || radiusPx <= 0f) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if ((down.position - center).getDistance() > radiusPx * 1.06f) {
+            // Ignore touches that did not start on the globe itself.
+            if ((down.position - center).getDistance() > radiusPx * 1.02f) {
                 return@awaitEachGesture
             }
             val tracker = VelocityTracker()
@@ -148,7 +166,9 @@ fun Modifier.globeDrag(state: GlobeState, center: Offset?, radiusPx: Float): Mod
                         totalX += dx
                         totalY += dy
                         if (axis == 0 && hypot(totalX, totalY) > slop) {
-                            axis = if (abs(totalX) > abs(totalY)) 1 else 2
+                            // Horizontal wins only when the drag is clearly sideways;
+                            // vertical drags stay with the list underneath.
+                            axis = if (abs(totalX) > abs(totalY) * 1.25f) 1 else 2
                             if (axis == 1) {
                                 state.beginDrag()
                                 dragging = true

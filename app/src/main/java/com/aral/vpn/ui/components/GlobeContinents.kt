@@ -10,24 +10,32 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Projects and draws the simplified coastlines on the visible half of the globe. */
+/**
+ * Projects and draws the simplified coastlines on the visible half of the globe.
+ *
+ * [linePath], [fillPath] and [scratch] are reused between frames so a 60 fps
+ * spin does not allocate hundreds of paths per second.
+ */
 internal fun DrawScope.drawContinents(
     center: Offset,
     radius: Float,
     yaw: Float,
     pitch: Float,
     palette: GlobePalette,
-    scratch: FloatArray
+    scratch: FloatArray,
+    linePath: Path,
+    fillPath: Path
 ) {
     val cw = cos(yaw)
     val sw = sin(yaw)
     val cp = cos(pitch)
     val sp = sin(pitch)
-    val linePath = Path()
-    val fillPath = Path()
+    linePath.reset()
+    fillPath.reset()
 
     for (ring in WORLD_COASTLINES) {
         val n = ring.size / 3
+        if (n < 2) continue
         for (i in 0 until n) {
             val x0 = ring[i * 3]
             val y0 = ring[i * 3 + 1]
@@ -50,6 +58,7 @@ internal fun DrawScope.drawContinents(
         }
 
         if (hidden < 0) {
+            // Whole ring is on the visible side: fill it and trace its outline.
             fillPath.moveTo(scratch[0], scratch[1])
             for (k in 1 until n) fillPath.lineTo(scratch[k * 3], scratch[k * 3 + 1])
             fillPath.close()
@@ -61,7 +70,9 @@ internal fun DrawScope.drawContinents(
             continue
         }
 
-        var inRun = false
+        // Partly visible ring: draw only the visible runs. The fill is skipped
+        // on purpose — closing it with a straight chord across the sphere cut
+        // ugly flat edges through continents at the limb.
         var i = hidden
         repeat(n) {
             val j = (i + 1) % n
@@ -80,24 +91,15 @@ internal fun DrawScope.drawContinents(
                 val cy = ay + (by - ay) * t
                 linePath.moveTo(cx, cy)
                 linePath.lineTo(bx, by)
-                fillPath.moveTo(cx, cy)
-                fillPath.lineTo(bx, by)
-                inRun = true
             } else if (av && bv) {
                 linePath.moveTo(ax, ay)
                 linePath.lineTo(bx, by)
-                if (inRun) fillPath.lineTo(bx, by)
             } else if (av) {
                 val t = az / (az - bz)
                 val cx = ax + (bx - ax) * t
                 val cy = ay + (by - ay) * t
                 linePath.moveTo(ax, ay)
                 linePath.lineTo(cx, cy)
-                if (inRun) {
-                    fillPath.lineTo(cx, cy)
-                    fillPath.close()
-                    inRun = false
-                }
             }
             i = j
         }
@@ -110,7 +112,7 @@ internal fun DrawScope.drawContinents(
         path = linePath,
         color = palette.coast,
         style = Stroke(
-            width = 1.15.dp.toPx(),
+            width = 1.2.dp.toPx(),
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )

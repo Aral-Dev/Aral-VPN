@@ -145,17 +145,27 @@ fun ConfigCard(
                 )
             }
             Spacer(Modifier.width(6.dp))
+            val pingTint = when {
+                ping == null -> scheme.onSurfaceVariant
+                ping == AralCoreManager.PING_FAIL -> PingRed
+                ping == AralCoreManager.PING_TESTING -> PingYellow
+                ping < 150 -> PingGreen
+                ping < 400 -> PingYellow
+                else -> PingRed
+            }
+            val pingBg = if (ping == null) scheme.surfaceVariant.copy(alpha = 0.6f)
+            else pingTint.copy(alpha = if (isDark) 0.16f else 0.12f)
             Text(
                 text = formatPing(ping),
                 style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
+                color = pingTint,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(scheme.surfaceVariant.copy(alpha = 0.6f))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pingBg)
                     .clickable(onClick = onPing)
-                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
             )
             if (selected) {
                 Spacer(Modifier.width(5.dp))

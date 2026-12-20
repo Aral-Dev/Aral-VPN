@@ -69,8 +69,24 @@ class AralVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_DISCONNECT -> scope.launch { stopAllService() }
-            else -> scope.launch { connect() } // ACTION_CONNECT or system relaunch (null)
+            ACTION_DISCONNECT -> scope.launch {
+                runCatching { stopAllService() }
+            }
+            // ACTION_CONNECT or system relaunch (null). Any unexpected failure
+            // becomes a clean error + DISCONNECTED state, never a crash.
+            else -> scope.launch {
+                try {
+                    connect()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    runCatching {
+                        val msg = getString(R.string.engine_failed) +
+                                (t.message?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+                        fail(msg)
+                    }
+                }
+            }
         }
         return START_STICKY
     }
@@ -176,7 +192,7 @@ class AralVpnService : VpnService() {
         ticker = scope.launch {
             while (isActive) {
                 delay(1000)
-                tick()
+                runCatching { tick() }
             }
         }
     }
