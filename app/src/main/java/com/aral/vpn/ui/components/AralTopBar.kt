@@ -13,10 +13,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aral.vpn.ui.AppMethod
 
 /**
  * Shared header for every ARAL and FOX tab: optional leading brand mark, a
- * title with an optional one-line subtitle, then the ARAL/FOX switcher and the
+ * title with an optional one-line subtitle, then the method dropdown and the
  * theme toggle. Page-specific actions belong below the header so the title
  * never gets squeezed on narrow screens.
  */
@@ -25,7 +26,7 @@ fun AralTopBar(
     title: String,
     darkTheme: Boolean,
     onToggleTheme: () -> Unit,
-    onOpenFox: () -> Unit,
+    onSelectMethod: (AppMethod) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     leading: (@Composable () -> Unit)? = null
@@ -59,7 +60,7 @@ fun AralTopBar(
             }
         }
         Spacer(Modifier.width(8.dp))
-        AppSwitcher(foxActive = false, onSelect = { if (it) onOpenFox() })
+        MethodSwitcher(current = AppMethod.ARAL, onSelect = onSelectMethod)
         Spacer(Modifier.width(6.dp))
         ThemeToggle(darkTheme = darkTheme, onToggle = onToggleTheme)
     }

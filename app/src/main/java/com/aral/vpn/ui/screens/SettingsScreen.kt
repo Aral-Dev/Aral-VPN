@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.viewmodel.AralViewModel
@@ -81,11 +83,20 @@ private const val GITHUB_URL = "https://github.com/Aral-Dev"
 private const val WEBSITE_URL = "https://aral.kdns.fr"
 private const val TELEGRAM_URL = "https://t.me/AralDev"
 
+/** Fast public resolvers offered as one-tap chips (IP addresses only). */
+private val DNS_PRESETS = listOf(
+    "1.1.1.1" to "Cloudflare",
+    "8.8.8.8" to "Google",
+    "9.9.9.9" to "Quad9",
+    "94.140.14.14" to "AdGuard",
+    "178.22.122.100" to "Shecan"
+)
+
 @Composable
 fun SettingsScreen(
     viewModel: AralViewModel,
     modifier: Modifier = Modifier,
-    onOpenFox: () -> Unit = {}
+    onSelectMethod: (AppMethod) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
@@ -105,7 +116,7 @@ fun SettingsScreen(
             title = stringResource(R.string.tab_settings),
             darkTheme = settings.darkTheme,
             onToggleTheme = { viewModel.toggleTheme() },
-            onOpenFox = onOpenFox
+            onSelectMethod = onSelectMethod
         )
         Column(
             modifier = Modifier
@@ -147,6 +158,25 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text(
+                    text = stringResource(R.string.dns_presets),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DNS_PRESETS.forEach { (address, name) ->
+                        FilterChip(
+                            selected = remoteDns.trim() == address,
+                            onClick = { remoteDns = address },
+                            label = { Text(name) }
+                        )
+                    }
+                }
                 Button(
                     onClick = {
                         viewModel.saveConnectionSettings(
@@ -176,6 +206,21 @@ fun SettingsScreen(
                     label = stringResource(R.string.bypass_lan),
                     checked = settings.bypassLan,
                     onChange = { viewModel.setBypassLan(it) }
+                )
+                ToggleRow(
+                    label = stringResource(R.string.iran_bypass),
+                    checked = settings.iranBypass,
+                    onChange = { viewModel.setIranBypass(it) }
+                )
+                ToggleRow(
+                    label = stringResource(R.string.block_ads),
+                    checked = settings.blockAds,
+                    onChange = { viewModel.setBlockAds(it) }
+                )
+                Text(
+                    text = stringResource(R.string.iran_bypass_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ToggleRow(
                     label = stringResource(R.string.auto_sync_subs),

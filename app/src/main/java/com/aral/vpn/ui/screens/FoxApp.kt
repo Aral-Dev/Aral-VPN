@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
@@ -112,7 +115,8 @@ import com.aral.vpn.fox.FoxLogEntry
 import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.fox.FoxState
 import com.aral.vpn.fox.FoxUsage
-import com.aral.vpn.ui.components.AppSwitcher
+import com.aral.vpn.ui.AppMethod
+import com.aral.vpn.ui.components.MethodSwitcher
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.GlassNavBar
@@ -184,7 +188,8 @@ private fun resetDateText(iso: String): String {
  * app's own sign-in flow.
  */
 @Composable
-fun FoxAppScreen(viewModel: AralViewModel, onExit: () -> Unit) {
+fun FoxAppScreen(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit = {}) {
+    val onExit = { onSelectMethod(AppMethod.ARAL) }
     val context = LocalContext.current
     val fox by FoxManager.state.collectAsState()
     val connState by viewModel.connState.collectAsState()
@@ -249,7 +254,7 @@ fun FoxAppScreen(viewModel: AralViewModel, onExit: () -> Unit) {
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            FoxHeader(viewModel, onExit)
+            FoxHeader(viewModel, onSelectMethod)
             Crossfade(
                 targetState = tab,
                 animationSpec = tween(durationMillis = 200),
@@ -288,7 +293,7 @@ fun FoxAppScreen(viewModel: AralViewModel, onExit: () -> Unit) {
 }
 
 @Composable
-private fun FoxHeader(viewModel: AralViewModel, onExit: () -> Unit) {
+private fun FoxHeader(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit) {
     val settings by viewModel.settings.collectAsState()
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -320,7 +325,7 @@ private fun FoxHeader(viewModel: AralViewModel, onExit: () -> Unit) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        AppSwitcher(foxActive = true, onSelect = { if (!it) onExit() })
+        MethodSwitcher(current = AppMethod.FOX, onSelect = onSelectMethod)
         Spacer(Modifier.width(6.dp))
         ThemeToggle(
             darkTheme = settings.darkTheme,
@@ -421,123 +426,6 @@ private fun FoxHomeTab(
                         if (!fox.starting) {
                             TextButton(onClick = { retry() }) {
                                 Text(stringResource(R.string.fox_retry))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Firefox Account card.
-        item {
-            DepthSurface(shape = RoundedCornerShape(20.dp), elevation = 8.dp) {
-                if (active == null) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.fox_signed_out),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(onClick = onLogin) {
-                            Text(stringResource(R.string.fox_sign_in))
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenAccounts() }
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = active.email,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (active.active) {
-                                Text(
-                                    text = stringResource(R.string.fox_account_active),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PingGreen
-                                )
-                            }
-                        }
-                        val usage = active.usage
-                        if (usage != null) {
-                            if (usage.unlimited) {
-                                LinearProgressIndicator(
-                                    progress = { 1f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
-                                )
-                                Text(
-                                    text = stringResource(R.string.fox_usage_unlimited),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else if (usage.limitBytes > 0L) {
-                                val pct = usage.usedPercent
-                                val bar = when {
-                                    pct >= 90.0 -> MaterialTheme.colorScheme.error
-                                    pct >= 70.0 -> PingYellow
-                                    else -> PingGreen
-                                }
-                                LinearProgressIndicator(
-                                    progress = { (pct / 100.0).toFloat() },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = bar,
-                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
-                                )
-                                Row(Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.fox_usage_used_short,
-                                            foxBytes(usage.usedBytes)
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            R.string.fox_usage_left_short,
-                                            foxBytes(usage.remainingBytes)
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
                         }
                     }
@@ -653,6 +541,11 @@ private fun FoxHomeTab(
                     )
                 }
             }
+        }
+
+        // Firefox Account card (under the download/upload counters).
+        item {
+            FoxAccountCard(active = active, onOpenAccounts = onOpenAccounts, onLogin = onLogin)
         }
 
         // Active Fox server line.
@@ -1153,13 +1046,11 @@ private fun FoxAccountsTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item {
+                    FoxAccountsSummary(fox.accounts)
+                }
                 items(fox.accounts, key = { it.id }) { acc ->
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                        )
-                    ) {
+                    DepthSurface(shape = RoundedCornerShape(22.dp), elevation = 10.dp, modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1167,20 +1058,7 @@ private fun FoxAccountsTab(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Person,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                FoxAvatar(email = acc.email, size = 36)
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -1267,7 +1145,7 @@ private fun FoxAccountsTab(
     }
 }
 
-/** Quota bar with used / remaining / reset date for one Firefox Account. */
+/** Quota card for one Firefox Account: big used figure, percent, bar and totals. */
 @Composable
 private fun FoxUsageBlock(
     usage: FoxUsage?,
@@ -1277,7 +1155,7 @@ private fun FoxUsageBlock(
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when {
             usage == null -> Text(
@@ -1286,39 +1164,39 @@ private fun FoxUsageBlock(
                 color = scheme.onSurfaceVariant
             )
             usage.unlimited -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.AllInclusive,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.fox_usage_unlimited),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 LinearProgressIndicator(
                     progress = { 1f },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(10.dp)
                         .clip(RoundedCornerShape(50)),
                     color = scheme.primary,
                     trackColor = scheme.surface.copy(alpha = 0.6f)
                 )
-                Text(
-                    text = stringResource(R.string.fox_usage_unlimited),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant
-                )
             }
             usage.limitBytes > 0L -> {
-                val pct = (if (usage.usedPercent > 0.0) usage.usedPercent else fallbackPercent)
-                    .coerceIn(0.0, 100.0)
+                val pct = usage.usedPercent
                 val bar = when {
                     pct >= 90.0 -> scheme.error
                     pct >= 70.0 -> PingYellow
                     else -> PingGreen
                 }
-                LinearProgressIndicator(
-                    progress = { (pct / 100.0).toFloat() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50)),
-                    color = bar,
-                    trackColor = scheme.surface.copy(alpha = 0.6f)
-                )
-                Row(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.fox_usage_used),
@@ -1327,42 +1205,59 @@ private fun FoxUsageBlock(
                         )
                         Text(
                             text = foxBytes(usage.usedBytes),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            color = scheme.onSurface
+                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.onSurface,
+                            maxLines = 1
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = stringResource(R.string.fox_usage_remaining),
+                            text = String.format(Locale.US, "%d%%", pct.roundToInt()),
+                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+                            color = bar
+                        )
+                        Text(
+                            text = stringResource(R.string.fox_usage_rate),
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant
                         )
-                        Text(
-                            text = foxBytes(usage.remainingBytes),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            color = bar
-                        )
                     }
                 }
+                LinearProgressIndicator(
+                    progress = { (pct / 100.0).toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = bar,
+                    trackColor = scheme.surface.copy(alpha = 0.6f)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(
-                            R.string.fox_usage_of,
-                            foxBytes(usage.limitBytes),
-                            pct.roundToInt()
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
+                    FoxStatChip(
+                        label = stringResource(R.string.fox_usage_remaining),
+                        value = foxBytes(usage.remainingBytes),
+                        tint = bar,
                         modifier = Modifier.weight(1f)
                     )
-                    if (usage.resetAt.isNotBlank()) {
+                    FoxStatChip(
+                        label = stringResource(R.string.fox_usage_total),
+                        value = foxBytes(usage.limitBytes),
+                        tint = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (usage.resetAt.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Event,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = stringResource(
                                 R.string.fox_usage_reset,
@@ -1380,6 +1275,200 @@ private fun FoxUsageBlock(
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/** Small rounded figure box used inside the usage cards. */
+@Composable
+private fun FoxStatChip(
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surface.copy(alpha = 0.55f))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+            color = tint,
+            maxLines = 1
+        )
+    }
+}
+
+/** Round avatar showing the first letter of the account email. */
+@Composable
+private fun FoxAvatar(email: String, size: Int = 34) {
+    val scheme = MaterialTheme.colorScheme
+    val initial = email.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(scheme.primary.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            style = MaterialTheme.typography.titleSmall,
+            color = scheme.primary
+        )
+    }
+}
+
+/** Compact Firefox Account card on the Fox home tab. */
+@Composable
+private fun FoxAccountCard(
+    active: FoxAccount?,
+    onOpenAccounts: () -> Unit,
+    onLogin: () -> Unit
+) {
+    DepthSurface(shape = RoundedCornerShape(20.dp), elevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+        if (active == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.fox_signed_out),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(onClick = onLogin) {
+                    Text(stringResource(R.string.fox_sign_in))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenAccounts() }
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoxAvatar(email = active.email, size = 34)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = active.email,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (active.active) {
+                            Text(
+                                text = stringResource(R.string.fox_account_active),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PingGreen
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                FoxUsageBlock(active.usage, active.usedPercent)
+            }
+        }
+    }
+}
+
+/** Combined usage of every enabled account, shown above the account cards. */
+@Composable
+private fun FoxAccountsSummary(accounts: List<FoxAccount>) {
+    val scheme = MaterialTheme.colorScheme
+    val enabled = accounts.filter { it.enabled }
+    val unlimited = enabled.any { it.usage?.unlimited == true }
+    val totalLimit = enabled.sumOf { it.usage?.limitBytes ?: 0L }
+    val totalLeft = enabled.sumOf { it.usage?.remainingBytes ?: 0L }
+    DepthSurface(shape = RoundedCornerShape(22.dp), elevation = 10.dp, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Groups,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.fox_accounts_summary_title, accounts.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = stringResource(R.string.fox_accounts_enabled, enabled.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PingGreen
+                )
+            }
+            if (unlimited) {
+                Text(
+                    text = stringResource(R.string.fox_usage_unlimited),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.primary
+                )
+            } else if (totalLimit > 0L) {
+                val pct = ((totalLimit - totalLeft).toDouble() * 100.0 / totalLimit)
+                    .coerceIn(0.0, 100.0)
+                val bar = when {
+                    pct >= 90.0 -> scheme.error
+                    pct >= 70.0 -> PingYellow
+                    else -> PingGreen
+                }
+                LinearProgressIndicator(
+                    progress = { (pct / 100.0).toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = bar,
+                    trackColor = scheme.surface.copy(alpha = 0.6f)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FoxStatChip(
+                        label = stringResource(R.string.fox_usage_remaining),
+                        value = foxBytes(totalLeft),
+                        tint = bar,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FoxStatChip(
+                        label = stringResource(R.string.fox_usage_total),
+                        value = foxBytes(totalLimit),
+                        tint = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.fox_usage_unknown),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

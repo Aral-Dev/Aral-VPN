@@ -75,8 +75,8 @@ import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.GeoIp
 import com.aral.vpn.core.formatPing
+import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
-import com.aral.vpn.ui.components.AppSwitcher
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectionGraphCard
 import com.aral.vpn.ui.components.HomeGlobe
@@ -93,7 +93,7 @@ import com.aral.vpn.viewmodel.ConnState
 fun HomeScreen(
     viewModel: AralViewModel,
     modifier: Modifier = Modifier,
-    onOpenFox: () -> Unit = {}
+    onSelectMethod: (AppMethod) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
@@ -189,7 +189,7 @@ fun HomeScreen(
                 title = stringResource(R.string.app_name),
                 darkTheme = settings.darkTheme,
                 onToggleTheme = { viewModel.toggleTheme() },
-                onOpenFox = onOpenFox,
+                onSelectMethod = onSelectMethod,
                 leading = {
                     Image(
                         painter = painterResource(id = R.drawable.aral_logo),

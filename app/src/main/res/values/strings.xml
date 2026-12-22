@@ -338,4 +338,14 @@
     <string name="fox_save_done">ذخیره شد.</string>
     <string name="fox_settings_reset_all">بازنشانی همهٔ تنظیمات FOX</string>
     <string name="fox_settings_reset_all_done">تنظیمات FOX بازنشانی شد.</string>
+    <string name="method_switch">تغییر متد اتصال</string>
+    <string name="method_aral_sub">سرورها و اشتراک‌های خودم</string>
+    <string name="dns_presets">DNS سریع</string>
+    <string name="iran_bypass">عبور مستقیم برنامه‌های ایرانی</string>
+    <string name="iran_bypass_hint">برنامه‌های ایرانی مثل بانک‌ها و فروشگاه‌ها از VPN رد می‌شوند.</string>
+    <string name="block_ads">مسدود کردن تبلیغات</string>
+    <string name="fox_usage_rate">درصد مصرف</string>
+    <string name="fox_usage_total">کل سهمیه</string>
+    <string name="fox_accounts_summary_title">%1$d حساب فایرفاکس</string>
+    <string name="fox_accounts_enabled">%1$d حساب فعال</string>
 </resources>

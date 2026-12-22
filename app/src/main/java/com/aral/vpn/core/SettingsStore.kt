@@ -27,7 +27,11 @@ data class AppSettings(
     val splitMode: Int = 0,
     val splitApps: Set<String> = emptySet(),
     /** Refresh subscriptions once per day when the app opens. */
-    val autoSyncSubs: Boolean = true
+    val autoSyncSubs: Boolean = true,
+    /** Send Iranian apps and domains outside the tunnel. */
+    val iranBypass: Boolean = true,
+    /** Block ad and tracker domains through the Xray geosite rule. */
+    val blockAds: Boolean = false
 )
 
 private val Context.aralDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -56,6 +60,8 @@ class SettingsStore(private val context: Context) {
         val KEY_SPLIT_MODE = intPreferencesKey("split_mode")
         val KEY_SPLIT_APPS = stringPreferencesKey("split_apps")
         val KEY_AUTO_SYNC_SUBS = booleanPreferencesKey("auto_sync_subs")
+        val KEY_IRAN_BYPASS = booleanPreferencesKey("iran_bypass")
+        val KEY_BLOCK_ADS = booleanPreferencesKey("block_ads")
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
@@ -82,7 +88,9 @@ class SettingsStore(private val context: Context) {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .toSet(),
-            autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true
+            autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true,
+            iranBypass = p[KEY_IRAN_BYPASS] ?: true,
+            blockAds = p[KEY_BLOCK_ADS] ?: false
         )
     }
 
@@ -119,6 +127,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAutoSyncSubs(value: Boolean) {
         context.aralDataStore.edit { it[KEY_AUTO_SYNC_SUBS] = value }
+    }
+
+    suspend fun setIranBypass(value: Boolean) {
+        context.aralDataStore.edit { it[KEY_IRAN_BYPASS] = value }
+    }
+
+    suspend fun setBlockAds(value: Boolean) {
+        context.aralDataStore.edit { it[KEY_BLOCK_ADS] = value }
     }
 
     // -------------------------------------------------------- subscriptions

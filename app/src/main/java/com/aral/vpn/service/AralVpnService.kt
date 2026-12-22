@@ -13,6 +13,7 @@ import com.aral.vpn.AralApp
 import com.aral.vpn.core.AralConfigManager
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.AppSettings
+import com.aral.vpn.core.IranBypass
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.ProfileRepository
 import com.aral.vpn.core.SettingsStore
@@ -280,6 +281,20 @@ class AralVpnService : VpnService() {
                 }
             }
             AralCoreManager.appendLog("split tunnel: ${settings.splitApps.size} excluded")
+        }
+        // Iranian apps skip the tunnel so banks, shops and local messengers
+        // keep working with their own networks even when the VPN is on.
+        if (settings.iranBypass && settings.splitMode != 1) {
+            val bypassed = runCatching { IranBypass.disallowedPackages(applicationContext) }
+                .getOrDefault(emptyList())
+            var added = 0
+            bypassed.forEach { pkg ->
+                if (pkg != packageName && runCatching {
+                        builder.addDisallowedApplication(pkg)
+                    }.isSuccess
+                ) added++
+            }
+            AralCoreManager.appendLog("iran bypass: $added app(s) excluded")
         }
         if (Build.VERSION.SDK_INT >= 29) {
             builder.setMetered(false)

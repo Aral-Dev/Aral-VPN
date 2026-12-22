@@ -79,6 +79,7 @@ import com.aral.vpn.R
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.SubscriptionManager
 import com.aral.vpn.core.UserSubscription
+import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConfigCard
 import com.aral.vpn.viewmodel.AralViewModel
@@ -105,7 +106,7 @@ private const val PUBLIC_GROUP_ID = "public"
 fun ConfigsScreen(
     viewModel: AralViewModel,
     modifier: Modifier = Modifier,
-    onOpenFox: () -> Unit = {}
+    onSelectMethod: (AppMethod) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -253,7 +254,7 @@ fun ConfigsScreen(
                 } else null,
                 darkTheme = settings.darkTheme,
                 onToggleTheme = { viewModel.toggleTheme() },
-                onOpenFox = onOpenFox
+                onSelectMethod = onSelectMethod
             )
 
             // Page actions live on their own row so the title keeps full width.

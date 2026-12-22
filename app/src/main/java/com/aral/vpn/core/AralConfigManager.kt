@@ -206,6 +206,24 @@ object AralConfigManager {
                 .put("inboundTag", JSONArray().put(TAG_DNS))
                 .put("outboundTag", TAG_PROXY)
         )
+        // 3) Iranian domains leave directly (local sites and services).
+        if (settings.iranBypass) {
+            IranBypass.DOMAIN_SUFFIXES.chunked(120).forEach { chunk ->
+                rules.put(
+                    JSONObject()
+                        .put("domain", JSONArray().apply { chunk.forEach { put(it) } })
+                        .put("outboundTag", TAG_DIRECT)
+                )
+            }
+        }
+        // 4) Ad and tracker domains are blocked when the user turns it on.
+        if (settings.blockAds) {
+            rules.put(
+                JSONObject()
+                    .put("domain", JSONArray().put("geosite:category-ads-all"))
+                    .put("outboundTag", TAG_BLOCK)
+            )
+        }
         root.getJSONObject("routing").put("rules", rules)
     }
 

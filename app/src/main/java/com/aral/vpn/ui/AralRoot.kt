@@ -72,7 +72,11 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
 
     AralTheme(darkTheme = settings.darkTheme) {
         var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-        var showFox by rememberSaveable { mutableStateOf(false) }
+        var methodName by rememberSaveable { mutableStateOf(AppMethod.ARAL.name) }
+        val method = remember(methodName) {
+            AppMethod.values().firstOrNull { it.name == methodName } ?: AppMethod.ARAL
+        }
+        val showFox = method == AppMethod.FOX
         val snackbarHostState = remember { SnackbarHostState() }
         val message by viewModel.message.collectAsState()
 
@@ -91,7 +95,10 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
         ) { fox ->
             if (fox) {
                 // FOX: the Firefox VPN as a second app inside ARAL.
-                FoxAppScreen(viewModel, onExit = { showFox = false })
+                FoxAppScreen(
+                    viewModel = viewModel,
+                    onSelectMethod = { methodName = it.name }
+                )
             } else {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -116,12 +123,12 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
                         label = "tabs"
                     ) { tab ->
                         val modifier = Modifier.padding(padding)
-                        val openFox = { showFox = true }
+                        val selectMethod = { next: AppMethod -> methodName = next.name }
                         when (tab) {
-                            0 -> HomeScreen(viewModel, modifier, onOpenFox = openFox)
-                            1 -> ConfigsScreen(viewModel, modifier, onOpenFox = openFox)
-                            2 -> UsageScreen(viewModel, modifier, onOpenFox = openFox)
-                            else -> SettingsScreen(viewModel, modifier, onOpenFox = openFox)
+                            0 -> HomeScreen(viewModel, modifier, onSelectMethod = selectMethod)
+                            1 -> ConfigsScreen(viewModel, modifier, onSelectMethod = selectMethod)
+                            2 -> UsageScreen(viewModel, modifier, onSelectMethod = selectMethod)
+                            else -> SettingsScreen(viewModel, modifier, onSelectMethod = selectMethod)
                         }
                     }
                 }

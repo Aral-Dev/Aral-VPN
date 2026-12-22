@@ -48,6 +48,7 @@ import com.aral.vpn.R
 import com.aral.vpn.core.UsageRange
 import com.aral.vpn.core.UsageStats
 import com.aral.vpn.core.formatSize
+import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.UsageChart
@@ -64,7 +65,7 @@ import java.time.LocalDate
 fun UsageScreen(
     viewModel: AralViewModel,
     modifier: Modifier = Modifier,
-    onOpenFox: () -> Unit = {}
+    onSelectMethod: (AppMethod) -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     val usage by viewModel.usage.collectAsState()
@@ -93,7 +94,7 @@ fun UsageScreen(
             title = stringResource(R.string.usage_title),
             darkTheme = settings.darkTheme,
             onToggleTheme = { viewModel.toggleTheme() },
-            onOpenFox = onOpenFox
+            onSelectMethod = onSelectMethod
         )
         Column(
             modifier = Modifier

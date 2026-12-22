@@ -941,6 +941,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.setAutoSyncSubs(value) }
     }
 
+    fun setIranBypass(value: Boolean) {
+        viewModelScope.launch { store.setIranBypass(value) }
+    }
+
+    fun setBlockAds(value: Boolean) {
+        viewModelScope.launch { store.setBlockAds(value) }
+    }
+
     fun toggleTheme() {
         viewModelScope.launch { store.setDarkTheme(!_settings.value.darkTheme) }
     }
