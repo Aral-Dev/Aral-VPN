@@ -361,6 +361,11 @@ private fun FoxHomeTab(
     val globeRadiusPx = if (rootSize.width == 0) 0f
     else minOf(rootSize.width * 0.37f, with(density) { 140.dp.toPx() })
     val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
+    // Push the hero down so the whole globe sits below the header with a gap
+    // (button is 200dp tall, so its centre is 100dp below the content top).
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val globeRadiusDp = minOf(screenWidthDp * 0.37f, 140f)
+    val heroTopGap = (globeRadiusDp - 100f + 18f).coerceAtLeast(14f).dp
 
     Box(
         modifier = Modifier
@@ -379,7 +384,7 @@ private fun FoxHomeTab(
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = heroTopGap, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (fox.starting || fox.error != null || !fox.running) {

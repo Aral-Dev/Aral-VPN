@@ -164,6 +164,11 @@ fun HomeScreen(
     val density = LocalDensity.current
     val maxGlobeRadius = with(density) { 140.dp.toPx() }
     val globeRadiusPx = if (rootSize.width == 0) 0f else minOf(rootSize.width * 0.37f, maxGlobeRadius)
+    // Push the hero down so the whole globe sits below the header with a gap
+    // (button is 200dp tall, so its centre is 100dp below the content top).
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val globeRadiusDp = minOf(screenWidthDp * 0.37f, 140f)
+    val heroTopGap = (globeRadiusDp - 100f + 18f).coerceAtLeast(14f).dp
 
     Column(modifier = modifier.fillMaxSize()) {
     // Brand header lives outside the scroll/globe area, so the globe can
@@ -201,7 +206,7 @@ fun HomeScreen(
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = heroTopGap, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Connection hero
