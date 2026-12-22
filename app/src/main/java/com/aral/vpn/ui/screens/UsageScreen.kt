@@ -91,7 +91,8 @@ fun UsageScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         AralTopBar(
-            title = stringResource(R.string.usage_title),
+            title = stringResource(R.string.app_name),
+            subtitle = stringResource(R.string.usage_title),
             darkTheme = settings.darkTheme,
             onToggleTheme = { viewModel.toggleTheme() },
             onSelectMethod = onSelectMethod

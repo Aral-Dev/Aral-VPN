@@ -242,16 +242,17 @@ fun ConfigsScreen(
     Box(modifier = modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AralTopBar(
-                title = stringResource(R.string.tab_servers),
-                subtitle = if (pingingAll && pingProgress.second > 0) {
-                    stringResource(
+                title = stringResource(R.string.app_name),
+                subtitle = when {
+                    pingingAll && pingProgress.second > 0 -> stringResource(
                         R.string.ping_progress,
                         pingProgress.first,
                         pingProgress.second
                     )
-                } else if (profiles.isNotEmpty()) {
-                    stringResource(R.string.servers_count, profiles.size)
-                } else null,
+                    profiles.isNotEmpty() -> stringResource(R.string.tab_servers) + " · " +
+                        stringResource(R.string.servers_count, profiles.size)
+                    else -> stringResource(R.string.tab_servers)
+                },
                 darkTheme = settings.darkTheme,
                 onToggleTheme = { viewModel.toggleTheme() },
                 onSelectMethod = onSelectMethod

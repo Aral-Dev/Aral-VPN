@@ -1,5 +1,6 @@
 package com.aral.vpn.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,15 +12,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.ui.AppMethod
 
 /**
- * Shared header for every ARAL and FOX tab: optional leading brand mark, a
- * title with an optional one-line subtitle, then the method dropdown and the
- * theme toggle. Page-specific actions belong below the header so the title
- * never gets squeezed on narrow screens.
+ * Shared header for every ARAL and FOX tab: logo and full brand name on the
+ * left, the method dropdown and the theme toggle on the right. The bar is
+ * opaque and sits outside scrolling/globe content, so nothing draws over it.
  */
 @Composable
 fun AralTopBar(
@@ -29,12 +30,14 @@ fun AralTopBar(
     onSelectMethod: (AppMethod) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    method: AppMethod = AppMethod.ARAL,
     leading: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(start = 18.dp, end = 14.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) {
@@ -45,6 +48,7 @@ fun AralTopBar(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -52,7 +56,7 @@ fun AralTopBar(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -60,8 +64,8 @@ fun AralTopBar(
             }
         }
         Spacer(Modifier.width(8.dp))
-        MethodSwitcher(current = AppMethod.ARAL, onSelect = onSelectMethod)
-        Spacer(Modifier.width(6.dp))
+        MethodSwitcher(current = method, onSelect = onSelectMethod)
+        Spacer(Modifier.width(8.dp))
         ThemeToggle(darkTheme = darkTheme, onToggle = onToggleTheme)
     }
 }

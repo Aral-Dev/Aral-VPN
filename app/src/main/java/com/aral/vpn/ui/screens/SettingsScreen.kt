@@ -113,7 +113,8 @@ fun SettingsScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         AralTopBar(
-            title = stringResource(R.string.tab_settings),
+            title = stringResource(R.string.app_name),
+            subtitle = stringResource(R.string.tab_settings),
             darkTheme = settings.darkTheme,
             onToggleTheme = { viewModel.toggleTheme() },
             onSelectMethod = onSelectMethod

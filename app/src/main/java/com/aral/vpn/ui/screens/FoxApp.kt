@@ -87,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -116,7 +117,7 @@ import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.fox.FoxState
 import com.aral.vpn.fox.FoxUsage
 import com.aral.vpn.ui.AppMethod
-import com.aral.vpn.ui.components.MethodSwitcher
+import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.GlassNavBar
@@ -295,43 +296,23 @@ fun FoxAppScreen(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit =
 @Composable
 private fun FoxHeader(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit) {
     val settings by viewModel.settings.collectAsState()
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.aral_logo),
-            contentDescription = stringResource(R.string.app_logo),
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(9.dp))
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = "FOX",
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = AralSerif),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = stringResource(R.string.fox_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+    AralTopBar(
+        title = stringResource(R.string.app_name),
+        subtitle = stringResource(R.string.fox_title) + " · " + stringResource(R.string.fox_subtitle),
+        method = AppMethod.FOX,
+        darkTheme = settings.darkTheme,
+        onToggleTheme = { viewModel.toggleTheme() },
+        onSelectMethod = onSelectMethod,
+        leading = {
+            Image(
+                painter = painterResource(id = R.drawable.aral_logo),
+                contentDescription = stringResource(R.string.app_logo),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
             )
         }
-        Spacer(Modifier.width(8.dp))
-        MethodSwitcher(current = AppMethod.FOX, onSelect = onSelectMethod)
-        Spacer(Modifier.width(6.dp))
-        ThemeToggle(
-            darkTheme = settings.darkTheme,
-            onToggle = { viewModel.toggleTheme() }
-        )
-    }
+    )
 }
 
 @Composable
@@ -378,7 +359,7 @@ private fun FoxHomeTab(
     val globeState = rememberGlobeState()
     val density = LocalDensity.current
     val globeRadiusPx = if (rootSize.width == 0) 0f
-    else minOf(rootSize.width * 0.39f, with(density) { 148.dp.toPx() })
+    else minOf(rootSize.width * 0.37f, with(density) { 140.dp.toPx() })
     val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
 
     Box(
@@ -393,11 +374,12 @@ private fun FoxHomeTab(
     HomeGlobe(
         center = globeCenter,
         radiusPx = globeRadiusPx,
-        state = globeState
+        state = globeState,
+        modifier = Modifier.clipToBounds()
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (fox.starting || fox.error != null || !fox.running) {

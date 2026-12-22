@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -96,26 +97,29 @@ fun MethodSwitcher(
                 open = true
             },
             shape = RoundedCornerShape(50),
-            color = scheme.primary.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f))
+            color = scheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.5f)),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier.height(40.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 7.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+                modifier = Modifier.padding(start = 8.dp, end = 6.dp)
             ) {
                 MethodLogo(current, 20)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = stringResource(current.titleRes),
                     style = MaterialTheme.typography.labelLarge,
-                    color = scheme.primary,
+                    color = scheme.onSurface,
                     maxLines = 1
                 )
                 Spacer(Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Filled.ExpandMore,
                     contentDescription = stringResource(R.string.method_switch),
-                    tint = scheme.primary,
+                    tint = scheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(18.dp)
                         .rotate(if (open) 180f else 0f)

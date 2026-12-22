@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -161,12 +162,31 @@ fun HomeScreen(
     val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
     val globeState = rememberGlobeState()
     val density = LocalDensity.current
-    val maxGlobeRadius = with(density) { 148.dp.toPx() }
-    val globeRadiusPx = if (rootSize.width == 0) 0f else minOf(rootSize.width * 0.39f, maxGlobeRadius)
+    val maxGlobeRadius = with(density) { 140.dp.toPx() }
+    val globeRadiusPx = if (rootSize.width == 0) 0f else minOf(rootSize.width * 0.37f, maxGlobeRadius)
 
+    Column(modifier = modifier.fillMaxSize()) {
+    // Brand header lives outside the scroll/globe area, so the globe can
+    // never draw over it.
+    AralTopBar(
+        title = stringResource(R.string.app_name),
+        darkTheme = settings.darkTheme,
+        onToggleTheme = { viewModel.toggleTheme() },
+        onSelectMethod = onSelectMethod,
+        leading = {
+            Image(
+                painter = painterResource(id = R.drawable.aral_logo),
+                contentDescription = stringResource(R.string.app_logo),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+            )
+        }
+    )
     Box(
-        modifier = modifier
-            .fillMaxSize()
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
             .onGloballyPositioned {
                 rootInWindow = it.positionInWindow()
                 rootSize = it.size
@@ -176,32 +196,14 @@ fun HomeScreen(
     HomeGlobe(
         center = globeCenter,
         radiusPx = globeRadiusPx,
-        state = globeState
+        state = globeState,
+        modifier = Modifier.clipToBounds()
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Brand header — status moved below the connect button so it never crowds the bar.
-        item {
-            AralTopBar(
-                title = stringResource(R.string.app_name),
-                darkTheme = settings.darkTheme,
-                onToggleTheme = { viewModel.toggleTheme() },
-                onSelectMethod = onSelectMethod,
-                leading = {
-                    Image(
-                        painter = painterResource(id = R.drawable.aral_logo),
-                        contentDescription = stringResource(R.string.app_logo),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                    )
-                }
-            )
-        }
-
         // Connection hero
         item {
             Column(
@@ -329,6 +331,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
     }
 }
