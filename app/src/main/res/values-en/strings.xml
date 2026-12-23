@@ -348,4 +348,5 @@
     <string name="fox_usage_total">Total quota</string>
     <string name="fox_accounts_summary_title">%1$d Firefox accounts</string>
     <string name="fox_accounts_enabled">%1$d active</string>
+    <string name="split_no_apps">No app is selected for "Only selected apps". Choose at least one app in Settings or turn split tunneling off.</string>
 </resources>

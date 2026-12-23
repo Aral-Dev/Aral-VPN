@@ -155,6 +155,12 @@ class AralVpnService : VpnService() {
             fail(getString(R.string.unsupported_protocol, profile.protocol))
             return
         }
+        // "Only selected apps" (splitMode 1): at least one other app must be
+        // chosen, otherwise the VPN would let nothing except system traffic in.
+        if (settings.splitMode == 1 && settings.splitApps.none { it != packageName }) {
+            fail(getString(R.string.split_no_apps))
+            return
+        }
 
         AralCoreManager.initEnv(applicationContext)
 
@@ -261,11 +267,10 @@ class AralVpnService : VpnService() {
             builder.addRoute("0.0.0.0", 0)
         }
         builder.addDnsServer(settings.remoteDns)
-        // Own UID must reach the proxy server through the real network —
-        // the same single anti-loop mechanism v2rayNG relies on.
-        builder.addDisallowedApplication(packageName)
-        // Per-app split tunnelling (v2rayNG / Hiddify style).
         if (settings.splitMode == 1) {
+            // addDisallowedApplication() and addAllowedApplication() cannot be
+            // combined on the same Builder: in "only selected apps" mode the
+            // own package is simply left out of the allowed list instead.
             var allowed = 0
             settings.splitApps.forEach { pkg ->
                 if (pkg != packageName && runCatching {
@@ -274,27 +279,33 @@ class AralVpnService : VpnService() {
                 ) allowed++
             }
             AralCoreManager.appendLog("split tunnel: $allowed app(s) only")
-        } else if (settings.splitMode == 2) {
-            settings.splitApps.forEach { pkg ->
-                if (pkg != packageName) runCatching {
-                    builder.addDisallowedApplication(pkg)
-                }
-            }
-            AralCoreManager.appendLog("split tunnel: ${settings.splitApps.size} excluded")
-        }
-        // Iranian apps skip the tunnel so banks, shops and local messengers
-        // keep working with their own networks even when the VPN is on.
-        if (settings.iranBypass && settings.splitMode != 1) {
-            val bypassed = runCatching { IranBypass.disallowedPackages(applicationContext) }
-                .getOrDefault(emptyList())
-            var added = 0
-            bypassed.forEach { pkg ->
-                if (pkg != packageName && runCatching {
+        } else {
+            // Own UID must reach the proxy server through the real network —
+            // the same single anti-loop mechanism v2rayNG relies on.
+            builder.addDisallowedApplication(packageName)
+            // Per-app split tunnelling (v2rayNG / Hiddify style).
+            if (settings.splitMode == 2) {
+                settings.splitApps.forEach { pkg ->
+                    if (pkg != packageName) runCatching {
                         builder.addDisallowedApplication(pkg)
-                    }.isSuccess
-                ) added++
+                    }
+                }
+                AralCoreManager.appendLog("split tunnel: ${settings.splitApps.size} excluded")
             }
-            AralCoreManager.appendLog("iran bypass: $added app(s) excluded")
+            // Iranian apps skip the tunnel so banks, shops and local messengers
+            // keep working with their own networks even when the VPN is on.
+            if (settings.iranBypass) {
+                val bypassed = runCatching { IranBypass.disallowedPackages(applicationContext) }
+                    .getOrDefault(emptyList())
+                var added = 0
+                bypassed.forEach { pkg ->
+                    if (pkg != packageName && runCatching {
+                            builder.addDisallowedApplication(pkg)
+                        }.isSuccess
+                    ) added++
+                }
+                AralCoreManager.appendLog("iran bypass: $added app(s) excluded")
+            }
         }
         if (Build.VERSION.SDK_INT >= 29) {
             builder.setMetered(false)

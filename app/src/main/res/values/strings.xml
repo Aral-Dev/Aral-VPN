@@ -348,4 +348,5 @@
     <string name="fox_usage_total">کل سهمیه</string>
     <string name="fox_accounts_summary_title">%1$d حساب فایرفاکس</string>
     <string name="fox_accounts_enabled">%1$d حساب فعال</string>
+    <string name="split_no_apps">هیچ برنامه‌ای برای «فقط برنامه‌های انتخابی» انتخاب نشده است. در تنظیمات دست‌کم یک برنامه انتخاب کن یا حالت پروکسی تفکیکی را خاموش کن.</string>
 </resources>
