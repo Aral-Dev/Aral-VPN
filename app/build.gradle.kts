@@ -1,5 +1,6 @@
 import java.io.File
 import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -132,6 +133,63 @@ for ((abi, asset) in listOf(
     } catch (e: Exception) {
         throw GradleException(
             "Could not download $url\n" +
+                "Download it manually and save it as ${out.path}.",
+            e
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WARP engine (Aether, AGPL-3.0): the engine the reference app ships as
+// libaether.so. The FOX core reaches Mozilla through it when Mozilla's
+// servers are blocked (Iran). Downloaded from its pinned release and checked
+// against its SHA-256; app/libs is in .gitignore like the cores above.
+// ---------------------------------------------------------------------------
+val aetherVersion = "arman-v2.4.0-1"
+val aetherSha256 = "abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934"
+run {
+    val out = layout.projectDirectory.file("libs/arm64-v8a/libaether.so").asFile
+    if (out.exists() && out.length() > 1_000_000L) return@run
+    out.parentFile?.mkdirs()
+    val url = "https://github.com/arman-org/Aether/releases/download/" +
+        "$aetherVersion/aether-android-arm64-v8a.tar.gz"
+    logger.lifecycle("ARAL: downloading WARP engine $aetherVersion")
+    try {
+        val gz = File(out.parentFile, "aether.tgz")
+        URI(url).toURL().openStream().use { input ->
+            gz.outputStream().use { output -> input.copyTo(output) }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        gz.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val got = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (got != aetherSha256) {
+            gz.delete()
+            throw GradleException("WARP engine checksum mismatch: $got (wanted $aetherSha256)")
+        }
+        val stage = File(out.parentFile, "aether-stage")
+        stage.deleteRecursively()
+        copy {
+            from(tarTree(gz)) { include("**/aether") }
+            into(stage)
+        }
+        val found = stage.walkTopDown().firstOrNull { it.isFile && it.name == "aether" }
+        if (found != null) found.copyTo(out, overwrite = true)
+        stage.deleteRecursively()
+        gz.delete()
+        if (out.length() < 1_000_000L) {
+            out.delete()
+            throw GradleException("WARP engine binary was not found in $url")
+        }
+    } catch (e: Exception) {
+        throw GradleException(
+            "Could not download the WARP engine from $url\n" +
                 "Download it manually and save it as ${out.path}.",
             e
         )

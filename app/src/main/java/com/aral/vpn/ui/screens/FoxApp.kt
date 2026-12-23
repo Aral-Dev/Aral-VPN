@@ -224,9 +224,11 @@ fun FoxAppScreen(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit =
             withContext(Dispatchers.IO) {
                 val cur = FoxManager.state.value
                 if (cur.running && FoxManager.isAlive()) {
+                    FoxManager.ensureWarp(context)
                     FoxManager.refresh()
                 } else if (!cur.starting) {
                     FoxManager.ensureStarted(context)
+                    FoxManager.ensureWarp(context)
                 }
             }
         }
@@ -650,7 +652,10 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
         if (!fox.running || fox.locations.isEmpty() || fox.accounts.isEmpty()) return@LaunchedEffect
         if (FoxManager.needsPing(fox.locations)) {
             val result = withContext(Dispatchers.IO) {
-                runCatching { FoxManager.testLocations(fresh = false) }
+                runCatching {
+                    FoxManager.awaitWarp(context, 25_000L)
+                    FoxManager.testLocations(fresh = false)
+                }
             }
             result.onSuccess { warnIfNobodyAnswered() }
             result.onFailure {
@@ -668,7 +673,10 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
             if (!cur.running || cur.accounts.isEmpty() || cur.locations.isEmpty()) continue
             if (FoxManager.needsPing(cur.locations) && !FoxManager.pinging.value) {
                 withContext(Dispatchers.IO) {
-                    runCatching { FoxManager.testLocations(fresh = false) }
+                    runCatching {
+                        FoxManager.awaitWarp(context, 25_000L)
+                        FoxManager.testLocations(fresh = false)
+                    }
                 }
             }
         }
@@ -727,7 +735,9 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    // Pick up an account or a new core state before testing.
+                    // Pick up an account or a new core state before testing,
+                    // through the WARP tunnel when Mozilla is blocked.
+                    FoxManager.awaitWarp(context, 25_000L)
                     FoxManager.refresh()
                     FoxManager.testLocations(fresh = true)
                 }
@@ -751,6 +761,7 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
                     if (!FoxManager.ensureStarted(context)) {
                         error(FoxManager.state.value.error ?: context.getString(R.string.fox_failed))
                     }
+                    FoxManager.awaitWarp(context, 25_000L)
                     FoxManager.refresh()
                 }
             }

@@ -249,6 +249,7 @@ object FoxManager {
         // A running delay test belongs to the core that is about to stop.
         pingCancelled = true
         runCatching { pingCall?.cancel() }
+        stopWarp()
         val p = process
         process = null
         token = null
@@ -340,6 +341,241 @@ object FoxManager {
     private fun randomPassword(length: Int): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
         return buildString { repeat(length) { append(alphabet.random()) } }
+    }
+
+    // --------------------------------------------------------------- WARP
+
+    // The WARP engine (Aether, the same engine the reference app ships as
+    // libaether.so) is how Mozilla is reached from networks that block
+    // Mozilla's servers (Iran): it opens a MASQUE tunnel to Cloudflare and
+    // serves it as a local SOCKS5 proxy. The core sends every connection to
+    // Mozilla and to the control plane (sign-in, Guardian token, server list,
+    // latency tests) through `network.upstream_proxy`, so Mozilla answers
+    // when direct, alternate, SNI-split and first-byte routes all time out.
+    // The engine runs as a child process beside the core, exactly as the
+    // reference app's core runs it (internal/warp in the core source).
+
+    private const val WARP_PORT = 10830
+    private val WARP_SNI_NAMES = listOf(
+        "android.chat.openai.com", "openai.com", "chatgpt.com",
+        "grok.com", "nodejs.org", "hubspot.com"
+    )
+
+    // Guards only the engine process state; core API calls stay outside it so
+    // they never wait on this lock while holding another one.
+    private val warpLock = Any()
+
+    @Volatile private var warpProcess: Process? = null
+    @Volatile private var warpPort: Int = 0
+    @Volatile private var warpReady: Boolean = false
+    @Volatile private var warpNoGateway: Boolean = false
+    @Volatile private var warpStartedAt: Long = 0L
+    @Volatile private var warpAttempt: Int = 0
+    @Volatile private var warpLogFile: File? = null
+    @Volatile private var warpLogOffset: Long = 0L
+
+    /** True while the WARP tunnel is up and the core goes through it. */
+    fun isWarpReady(): Boolean = warpReady && warpProcess?.isAlive == true && warpPort > 0
+
+    private fun freeWarpPort(): Int {
+        for (port in WARP_PORT until WARP_PORT + 10) {
+            val ok = runCatching {
+                java.net.ServerSocket().use { s ->
+                    s.reuseAddress = true
+                    s.bind(InetSocketAddress(HOST, port))
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) return port
+        }
+        return runCatching {
+            java.net.ServerSocket(0, 0, java.net.InetAddress.getByName(HOST)).use { it.localPort }
+        }.getOrDefault(0)
+    }
+
+    /** Starts the engine on a free loopback port; false when it cannot start. */
+    private fun startWarpEngine(ctx: Context): Boolean {
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
+        if (!bin.exists()) return false
+        val port = freeWarpPort()
+        if (port <= 0) return false
+        val dir = File(ctx.filesDir, "fox/warp").apply { mkdirs() }
+        val log = File(dir, "aether.log")
+        val sni = WARP_SNI_NAMES[warpAttempt % WARP_SNI_NAMES.size]
+        warpAttempt++
+        return try {
+            log.appendText("\n--- ARAL: engine start port=$port sni=$sni ---\n")
+            warpLogFile = log
+            warpLogOffset = log.length()
+            val pb = ProcessBuilder(bin.absolutePath, "--masque", "--h2", "--bind", "$HOST:$port")
+            pb.directory(dir)
+            pb.redirectErrorStream(true)
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            val env = pb.environment()
+            // Same tuning as the reference core: a turbo scan stops at the
+            // first gateway that answers, the inner MTU fits a mobile path,
+            // and the server name is one the filter lets through.
+            env["AETHER_QUICK_RECONNECT"] = "1"
+            env["AETHER_SCAN"] = "turbo"
+            env["AETHER_MASQUE_MTU"] = "1280"
+            env["AETHER_MASQUE_SNI"] = sni
+            val p = pb.start()
+            warpProcess = p
+            warpPort = port
+            warpReady = false
+            warpNoGateway = false
+            warpStartedAt = System.currentTimeMillis()
+            Log.i(TAG, "WARP engine started port=$port sni=$sni")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "WARP engine did not start: ${t.message}")
+            warpProcess = null
+            warpPort = 0
+            warpReady = false
+            false
+        }
+    }
+
+    /** Reads what the engine wrote since the last check. */
+    private fun checkWarpLog() {
+        val log = warpLogFile ?: return
+        val len = if (log.exists()) log.length() else 0L
+        if (len <= warpLogOffset) return
+        val text = runCatching {
+            java.io.RandomAccessFile(log, "r").use { raf ->
+                val end = minOf(len, warpLogOffset + (1L shl 20))
+                val buf = ByteArray((end - warpLogOffset).toInt())
+                raf.seek(warpLogOffset)
+                raf.readFully(buf)
+                warpLogOffset = end
+                String(buf, Charsets.UTF_8)
+            }
+        }.getOrNull() ?: return
+        if (text.contains("socks5 server listening")) warpReady = true
+        if (text.contains("no usable MASQUE gateway found")) warpNoGateway = true
+    }
+
+    /** Stops the engine process; the state is cleared. */
+    private fun stopWarpEngineLocked() {
+        val p = warpProcess
+        warpProcess = null
+        warpPort = 0
+        warpReady = false
+        warpNoGateway = false
+        warpStartedAt = 0L
+        if (p != null) {
+            runCatching { p.destroy() }
+            if (!runCatching { p.waitFor(1, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                runCatching { p.destroyForcibly() }
+            }
+        }
+    }
+
+    /** Points the core's control plane and Mozilla connections at our engine. */
+    private fun applyWarpProxy() {
+        val addr = "$HOST:$warpPort"
+        runCatching {
+            val cfg = coreConfig()
+            val net = cfg.optJSONObject("network") ?: JSONObject().also { cfg.put("network", it) }
+            if (net.optBoolean("upstream_proxy_enabled") &&
+                net.optString("upstream_proxy") == addr &&
+                net.optString("upstream_proxy_type") == "socks5"
+            ) return
+            net.put("upstream_proxy", addr)
+            net.put("upstream_proxy_type", "socks5")
+            net.put("upstream_proxy_enabled", true)
+            net.put("upstream_proxy_username", "")
+            net.put("upstream_proxy_password", "")
+            saveCoreConfig(cfg)
+            Log.i(TAG, "FOX reaches Mozilla through the WARP engine at $addr")
+        }.onFailure { Log.w(TAG, "could not use the WARP engine: ${it.message}") }
+    }
+
+    /** Clears an upstream proxy left over from an earlier session. */
+    private fun clearStaleWarpProxy() {
+        if (token == null) return
+        runCatching {
+            val cfg = coreConfig()
+            val net = cfg.optJSONObject("network") ?: return
+            if (!net.optBoolean("upstream_proxy_enabled")) return
+            val addr = net.optString("upstream_proxy")
+            val port = addr.substringAfterLast(":", "").toIntOrNull() ?: return
+            if (!addr.startsWith("$HOST:") || port !in WARP_PORT until WARP_PORT + 10) return
+            net.put("upstream_proxy_enabled", false)
+            request("PUT", "/api/settings", JSONObject().put("config", cfg))
+            refresh()
+        }
+    }
+
+    /**
+     * Keeps the WARP engine running: starts it, notices when its tunnel is up
+     * and points the core at it. Blocking: call it from a background thread.
+     * Returns true when the tunnel is up and the core uses it.
+     */
+    fun ensureWarp(context: Context): Boolean {
+        val ctx = context.applicationContext
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
+        if (!bin.exists()) {
+            synchronized(warpLock) { if (warpProcess != null) stopWarpEngineLocked() }
+            clearStaleWarpProxy()
+            return false
+        }
+        val ready = synchronized(warpLock) {
+            val p = warpProcess
+            if (p == null || !p.isAlive) {
+                warpProcess = null
+                warpReady = false
+                warpNoGateway = false
+                val age = System.currentTimeMillis() - warpStartedAt
+                if (warpStartedAt == 0L || age >= 2000L) startWarpEngine(ctx)
+                false
+            } else {
+                checkWarpLog()
+                if (!warpReady && warpNoGateway) {
+                    // This server name got no gateway: stop and try the next.
+                    runCatching { p.destroy() }
+                    warpProcess = null
+                    warpPort = 0
+                    warpNoGateway = false
+                    false
+                } else {
+                    warpReady
+                }
+            }
+        }
+        if (ready && token != null) applyWarpProxy()
+        return ready
+    }
+
+    /**
+     * Waits until the WARP tunnel is up (up to [timeoutMs]) before a test or
+     * a connection that needs Mozilla. Blocking: call it from IO.
+     */
+    fun awaitWarp(context: Context, timeoutMs: Long = 25_000L): Boolean {
+        val ctx = context.applicationContext
+        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
+        if (!bin.exists()) return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (ensureWarp(ctx)) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            Thread.sleep(250)
+        }
+    }
+
+    /** Stops the engine and clears the upstream proxy the core used for it. */
+    private fun stopWarp() {
+        synchronized(warpLock) { stopWarpEngineLocked() }
+        if (token == null) return
+        runCatching {
+            val cfg = coreConfig()
+            val net = cfg.optJSONObject("network") ?: return
+            if (!net.optBoolean("upstream_proxy_enabled")) return
+            val port = net.optString("upstream_proxy").substringAfterLast(":", "").toIntOrNull() ?: return
+            if (port !in WARP_PORT until WARP_PORT + 10) return
+            net.put("upstream_proxy_enabled", false)
+            request("PUT", "/api/settings", JSONObject().put("config", cfg))
+        }.onFailure { Log.w(TAG, "could not clear the WARP proxy: ${it.message}") }
     }
 
     // ------------------------------------------------------------------ API
@@ -894,6 +1130,9 @@ object FoxManager {
         if (!ensureStarted(context)) {
             throw IllegalStateException(_state.value.error ?: "Fox core did not start")
         }
+        // When Mozilla's servers are blocked, the WARP tunnel carries them;
+        // give it a moment before turning the proxy on.
+        runCatching { awaitWarp(context, 30_000L) }
         refresh()
         if (_state.value.accounts.isEmpty()) {
             throw IllegalStateException("NO_ACCOUNT")
