@@ -26,7 +26,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.R
 import com.aral.vpn.core.ProxyProfile
-import java.util.UUID
 
 /**
  * Manual single-config builder. Covers the fields that matter for the
@@ -164,7 +163,7 @@ fun ManualConfigDialog(
                     }
                     onConfirm(
                         ProxyProfile(
-                            id = UUID.randomUUID().toString().replace("-", ""),
+                            id = "",
                             name = name.trim().ifEmpty { "$protocol-${address.trim()}" },
                             protocol = protocol,
                             address = address.trim(),

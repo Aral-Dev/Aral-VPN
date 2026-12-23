@@ -21,4 +21,32 @@ object ProfileRepository {
         }
         return result
     }
+
+    /**
+     * One-time migration to stable connection-based profile IDs. Stored IDs
+     * from older builds are random, so the same config got a new ID on every
+     * sync. The selected profile is preserved: the old ID that matches the
+     * stored selection is remapped to the new stable ID.
+     */
+    suspend fun migrateStableIds(store: SettingsStore) {
+        val idMap = HashMap<String, String>()
+        for (key in listOf(SettingsStore.KEY_SUB_PROFILES, SettingsStore.KEY_MANUAL_PROFILES)) {
+            val stored = store.readProfiles(key)
+            if (stored.isEmpty()) continue
+            var changed = false
+            val migrated = stored.map { profile ->
+                val stable = ConfigParser.stableId(profile)
+                if (stable != profile.id) {
+                    idMap[profile.id] = stable
+                    changed = true
+                    profile.copy(id = stable)
+                } else {
+                    profile
+                }
+            }
+            if (changed) store.saveProfiles(key, migrated)
+        }
+        val selected = store.readSelectedId() ?: return
+        idMap[selected]?.let { store.saveSelectedId(it) }
+    }
 }

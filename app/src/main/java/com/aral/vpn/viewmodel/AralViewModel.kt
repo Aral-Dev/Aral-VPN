@@ -227,6 +227,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         viewModelScope.launch {
+            ProfileRepository.migrateStableIds(store)
             store.migrateIranBypassDefault()
             var firstEmission = true
             store.settings.collect { settings ->
@@ -246,6 +247,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            ProfileRepository.migrateStableIds(store)
             _selectedId.value = store.readSelectedId()
             _profiles.value = ProfileRepository.loadAll(store)
             updateSelected()
@@ -620,7 +622,9 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     fun addManualProfile(profile: ProxyProfile) {
         viewModelScope.launch {
             val existing = store.readProfiles(SettingsStore.KEY_MANUAL_PROFILES).toMutableList()
-            existing.add(profile)
+            val stable = profile.copy(id = ConfigParser.stableId(profile))
+            existing.removeAll { it.id == stable.id || (stable.rawLink != null && it.rawLink == stable.rawLink) }
+            existing.add(stable)
             store.saveProfiles(SettingsStore.KEY_MANUAL_PROFILES, existing)
             refreshProfiles()
             postMessage(appContext.getString(R.string.saved))

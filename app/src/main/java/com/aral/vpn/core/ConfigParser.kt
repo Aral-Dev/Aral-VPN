@@ -3,7 +3,7 @@ package com.aral.vpn.core
 import android.util.Base64
 import org.json.JSONObject
 import java.net.URLDecoder
-import java.util.UUID
+import java.security.MessageDigest
 
 /**
  * Unified proxy profile model produced by [ConfigParser].
@@ -51,7 +51,7 @@ object ConfigParser {
         val trimmed = link.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("//")) return null
         val scheme = trimmed.substringBefore("://", "").lowercase()
-        return try {
+        val parsed = try {
             when (scheme) {
                 "vmess" -> parseVmess(trimmed, source)
                 "vless" -> parseVlessLike(trimmed, "vless", source)
@@ -66,7 +66,26 @@ object ConfigParser {
             }
         } catch (_: Throwable) {
             null
-        }
+        } ?: return null
+        // Stable ID: the same server keeps the same ID across renames, subscription
+        // refreshes and re-imports, so the user's selection survives all of them.
+        return parsed.copy(id = stableId(parsed))
+    }
+
+    /**
+     * Deterministic ID from every connection field, ignoring display-only data
+     * (name, source, group and the raw link text). SHA-256, first 16 bytes hex.
+     */
+    fun stableId(p: ProxyProfile): String {
+        val canonical = listOf(
+            p.protocol, p.address, p.port.toString(), p.uuid, p.password, p.security,
+            p.network, p.headerType, p.host, p.path, p.sni, p.alpn, p.fingerprint,
+            if (p.allowInsecure) "1" else "0", p.serviceName, p.flow, p.tls,
+            p.pbk, p.sid, p.spiderX, p.alterId.toString()
+        ).joinToString("\u001f")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
     /** Tolerant base64 decoder (std/url-safe, missing padding). Returns null on failure. */
@@ -102,7 +121,7 @@ object ConfigParser {
         val net = json.optString("net", "tcp").lowercase()
         val tlsFlag = json.optString("tls", "").lowercase()
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = json.optString("ps", "").ifEmpty { "VMess" },
             protocol = "vmess",
             address = address,
@@ -134,7 +153,7 @@ object ConfigParser {
         val security = (p["security"] ?: "").lowercase()
         val network = (p["type"] ?: "tcp").lowercase().let { if (it == "h2") "http" else it }
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = parsed.fragment.ifEmpty { "$protocol-${parsed.host}" },
             protocol = protocol,
             address = parsed.host,
@@ -190,7 +209,7 @@ object ConfigParser {
         val (host, port) = parseHostPort(hostPort)
         if (host.isEmpty()) return null
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = fragment,
             protocol = "ss",
             address = host,
@@ -218,7 +237,7 @@ object ConfigParser {
         if (parsed.host.isEmpty()) return null
         val p = parsed.params
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = parsed.fragment.ifEmpty { "Hysteria2-${parsed.host}" },
             protocol = "hysteria2",
             address = parsed.host,
@@ -251,7 +270,7 @@ object ConfigParser {
             pass = parsed.userInfo
         }
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = parsed.fragment.ifEmpty { "$protocol-${parsed.host}" },
             protocol = protocol,
             address = parsed.host,
@@ -274,7 +293,7 @@ object ConfigParser {
         val parsed = splitUri(link)
         if (parsed.host.isEmpty()) return null
         return ProxyProfile(
-            id = newId(),
+            id = "",
             name = parsed.fragment.ifEmpty { "$protocol-${parsed.host}" },
             protocol = protocol,
             address = parsed.host,
@@ -421,8 +440,6 @@ object ConfigParser {
     }
 
     // ---------------------------------------------------------------- utils
-
-    private fun newId(): String = UUID.randomUUID().toString().replace("-", "")
 
     private fun urlDecode(s: String): String =
         try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }

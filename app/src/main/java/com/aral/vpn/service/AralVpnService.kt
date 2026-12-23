@@ -101,6 +101,7 @@ class AralVpnService : VpnService() {
         }
 
         store.migrateIranBypassDefault()
+        ProfileRepository.migrateStableIds(store)
         val settings: AppSettings = store.settings.first()
         val selectedId = store.readSelectedId()
         val profiles = ProfileRepository.loadAll(store)
