@@ -29,6 +29,9 @@ object ProfileRepository {
      * stored selection is remapped to the new stable ID.
      */
     suspend fun migrateStableIds(store: SettingsStore) {
+        // The ids never change after the first pass, so skip the parse and
+        // hashing of every profile on each app start and connect.
+        if (store.isStableIdsMigrated()) return
         val idMap = HashMap<String, String>()
         for (key in listOf(SettingsStore.KEY_SUB_PROFILES, SettingsStore.KEY_MANUAL_PROFILES)) {
             val stored = store.readProfiles(key)
@@ -46,7 +49,9 @@ object ProfileRepository {
             }
             if (changed) store.saveProfiles(key, migrated)
         }
-        val selected = store.readSelectedId() ?: return
-        idMap[selected]?.let { store.saveSelectedId(it) }
+        store.readSelectedId()?.let { selected ->
+            idMap[selected]?.let { store.saveSelectedId(it) }
+        }
+        store.setStableIdsMigrated()
     }
 }

@@ -123,11 +123,17 @@ class AralVpnService : VpnService() {
             return
         }
 
-        store.migrateIranBypassDefault()
-        ProfileRepository.migrateStableIds(store)
-        val settings: AppSettings = store.settings.first()
-        val selectedId = store.readSelectedId()
-        val profiles = ProfileRepository.loadAll(store)
+        // Reading and parsing the profile lists runs off the main thread so
+        // the UI stays responsive while the connection starts.
+        val (settings, selectedId, profiles) = withContext(Dispatchers.IO) {
+            store.migrateIranBypassDefault()
+            ProfileRepository.migrateStableIds(store)
+            Triple(
+                store.settings.first(),
+                store.readSelectedId(),
+                ProfileRepository.loadAll(store)
+            )
+        }
 
         // VPN permission may have been revoked since the last grant.
         if (prepare(this) != null) {

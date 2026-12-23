@@ -260,8 +260,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         viewModelScope.launch {
-            ProfileRepository.migrateStableIds(store)
-            store.migrateIranBypassDefault()
+            withContext(Dispatchers.IO) {
+                ProfileRepository.migrateStableIds(store)
+                store.migrateIranBypassDefault()
+            }
             var firstEmission = true
             store.settings.collect { settings ->
                 _settings.value = settings
@@ -286,10 +288,17 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            ProfileRepository.migrateStableIds(store)
-            _selectedId.value = store.readSelectedId()
-            _profiles.value = ProfileRepository.loadAll(store)
-            lastArlId = store.readLastArlId() ?: _selectedId.value?.takeIf {
+            val (selected, profiles, lastArl) = withContext(Dispatchers.IO) {
+                ProfileRepository.migrateStableIds(store)
+                Triple(
+                    store.readSelectedId(),
+                    ProfileRepository.loadAll(store),
+                    store.readLastArlId()
+                )
+            }
+            _selectedId.value = selected
+            _profiles.value = profiles
+            lastArlId = lastArl ?: selected?.takeIf {
                 it != FoxManager.FOX_ID
             }
             updateSelected()

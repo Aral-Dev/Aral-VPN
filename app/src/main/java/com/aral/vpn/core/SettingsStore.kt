@@ -78,6 +78,7 @@ class SettingsStore(private val context: Context) {
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
+        private val KEY_STABLE_IDS_MIGRATED = booleanPreferencesKey("stable_ids_migrated_v1")
 
         /** Per-day tunnel traffic: {"2026-12-05":{"up":1,"down":2}, …}. */
         val KEY_USAGE_DAYS = stringPreferencesKey("usage_days")
@@ -249,6 +250,17 @@ class SettingsStore(private val context: Context) {
         context.aralDataStore.edit { prefs ->
             prefs[key] = profilesToJson(transform(parseProfiles(prefs[key] ?: "[]")))
         }
+    }
+
+    suspend fun isStableIdsMigrated(): Boolean =
+        try {
+            context.aralDataStore.data.first()[KEY_STABLE_IDS_MIGRATED] == true
+        } catch (_: Exception) {
+            false
+        }
+
+    suspend fun setStableIdsMigrated() {
+        context.aralDataStore.edit { it[KEY_STABLE_IDS_MIGRATED] = true }
     }
 
     suspend fun readProfiles(key: Preferences.Key<String>): List<ProxyProfile> =
