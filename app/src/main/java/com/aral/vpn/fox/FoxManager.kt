@@ -5,6 +5,8 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -107,7 +109,13 @@ data class FoxState(
     val socksHost: String = "127.0.0.1",
     val socksPort: Int = 10810,
     val socksUser: String = "",
-    val socksPass: String = ""
+    val socksPass: String = "",
+    /** Locations still waiting for a result in the running delay test. */
+    val pendingPings: Set<String> = emptySet(),
+    val pingDone: Int = 0,
+    val pingTotal: Int = 0,
+    /** When the core last measured the locations (0 = never). */
+    val pingedAt: Long = 0L
 )
 
 /**
@@ -153,6 +161,9 @@ object FoxManager {
     @Volatile private var process: Process? = null
     @Volatile private var token: String? = null
     @Volatile private var appContext: Context? = null
+
+    /** HTTP call of the running streamed delay test, so it can be cancelled. */
+    @Volatile private var pingCall: Call? = null
 
     // ------------------------------------------------------------ lifecycle
 
@@ -232,6 +243,9 @@ object FoxManager {
     /** Stops the Fox core process (used when a Fox VPN connection ends). */
     @Synchronized
     fun stop() {
+        // A running delay test belongs to the core that is about to stop.
+        pingCancelled = true
+        runCatching { pingCall?.cancel() }
         val p = process
         process = null
         token = null
@@ -241,13 +255,18 @@ object FoxManager {
                 runCatching { p.destroyForcibly() }
             }
         }
-        _state.value = _state.value.copy(
-            running = false,
-            starting = false,
-            phase = "",
-            message = "",
-            code = ""
-        )
+        _state.update {
+            it.copy(
+                running = false,
+                starting = false,
+                phase = "",
+                message = "",
+                code = "",
+                pendingPings = emptySet(),
+                pingDone = 0,
+                pingTotal = 0
+            )
+        }
     }
 
     /** Keeps the core's own wording out of the ARAL UI. */
@@ -348,6 +367,31 @@ object FoxManager {
 
     private fun statusJson(): JSONObject = request("GET", "/api/status")
 
+    /** Fast status + local proxy poll used while the Fox tunnel starts. */
+    private fun refreshLight() {
+        runCatching {
+            val status = statusJson()
+            val st = status.optJSONObject("state")
+            val proxy = request("GET", "/api/settings")
+                .optJSONObject("config")?.optJSONObject("proxy")
+            val listen = proxy?.optString("listen").orEmpty()
+            val port = listen.substringAfterLast(":", "").toIntOrNull()
+                ?: _state.value.socksPort
+            val host = listen.substringBeforeLast(":", HOST).ifBlank { HOST }
+            _state.update { cur ->
+                cur.copy(
+                    phase = st?.optString("phase").orEmpty(),
+                    message = st?.optString("message").orEmpty(),
+                    code = st?.optString("code").orEmpty(),
+                    socksHost = host,
+                    socksPort = port,
+                    socksUser = proxy?.optString("username").orEmpty(),
+                    socksPass = proxy?.optString("password").orEmpty()
+                )
+            }
+        }
+    }
+
     /** Reloads status, accounts, locations and proxy details into [state]. */
     @Synchronized
     fun refresh() {
@@ -382,19 +426,13 @@ object FoxManager {
             }
 
             val locations = ArrayList<FoxLocation>()
-            val locArr = request("GET", "/api/locations").optJSONArray("locations") ?: JSONArray()
+            val locResp = request("GET", "/api/locations")
+            val locArr = locResp.optJSONArray("locations") ?: JSONArray()
             for (i in 0 until locArr.length()) {
                 val l = locArr.optJSONObject(i) ?: continue
-                locations += FoxLocation(
-                    code = l.optString("code"),
-                    name = l.optString("name"),
-                    city = l.optString("city"),
-                    server = l.optString("server"),
-                    recommended = l.optBoolean("recommended"),
-                    pingMs = l.optLong("ping_ms", 0L),
-                    pingError = l.optString("ping_error")
-                )
+                locations += parseLocation(l)
             }
+            val pingedAt = parseTimeMs(locResp.optString("pinged_at"))
 
             val proxy = request("GET", "/api/settings")
                 .optJSONObject("config")?.optJSONObject("proxy")
@@ -408,22 +446,63 @@ object FoxManager {
                 else -> locations.firstOrNull { it.code.equals(country, true) }?.name ?: country
             }
 
-            _state.value = _state.value.copy(
-                running = true,
-                error = null,
-                phase = st?.optString("phase").orEmpty(),
-                message = st?.optString("message").orEmpty(),
-                code = st?.optString("code").orEmpty(),
-                accounts = accounts,
-                locations = locations,
-                selectedCountry = country,
-                locationName = locationName,
-                socksHost = host,
-                socksPort = port,
-                socksUser = proxy?.optString("username").orEmpty(),
-                socksPass = proxy?.optString("password").orEmpty()
-            )
+            _state.update { cur ->
+                cur.copy(
+                    running = true,
+                    error = null,
+                    phase = st?.optString("phase").orEmpty(),
+                    message = st?.optString("message").orEmpty(),
+                    code = st?.optString("code").orEmpty(),
+                    accounts = accounts,
+                    locations = mergeLivePings(cur.locations, locations),
+                    selectedCountry = country,
+                    locationName = locationName,
+                    socksHost = host,
+                    socksPort = port,
+                    socksUser = proxy?.optString("username").orEmpty(),
+                    socksPass = proxy?.optString("password").orEmpty(),
+                    pingedAt = maxOf(cur.pingedAt, pingedAt)
+                )
+            }
         }.onFailure { Log.w(TAG, "refresh failed: ${it.message}") }
+    }
+
+    /** One location object from `/api/locations` or the ping stream. */
+    private fun parseLocation(l: JSONObject): FoxLocation = FoxLocation(
+        code = l.optString("code"),
+        name = l.optString("name"),
+        city = l.optString("city"),
+        server = l.optString("server"),
+        recommended = l.optBoolean("recommended"),
+        pingMs = l.optLong("ping_ms", 0L),
+        pingError = l.optString("ping_error").ifBlank { l.optString("error") }
+    )
+
+    /** RFC 3339 timestamp from the core → epoch ms (0 when unset/invalid). */
+    private fun parseTimeMs(text: String): Long {
+        if (text.isBlank()) return 0L
+        return runCatching {
+            java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli()
+        }.getOrNull()?.takeIf { it > 1_000_000_000_000L } ?: 0L
+    }
+
+    /**
+     * Keeps live results that the running stream already delivered when a
+     * refresh brings the core's last complete list.
+     */
+    private fun mergeLivePings(old: List<FoxLocation>, fresh: List<FoxLocation>): List<FoxLocation> {
+        if (old.isEmpty() || !_pinging.value) return fresh
+        val oldByCode = old.associateBy { it.code.uppercase() }
+        return fresh.map { loc ->
+            val prev = oldByCode[loc.code.uppercase()]
+            if (prev != null && loc.pingMs <= 0L && loc.pingError.isBlank() &&
+                (prev.pingMs > 0L || prev.pingError.isNotBlank())
+            ) {
+                loc.copy(pingMs = prev.pingMs, pingError = prev.pingError)
+            } else {
+                loc
+            }
+        }
     }
 
     // -------------------------------------------------------------- sign-in
@@ -551,52 +630,191 @@ object FoxManager {
         if (locations.isEmpty()) return false
         val hasFigures = locations.any { it.pingMs > 0 || it.pingError.isNotBlank() }
         if (!hasFigures) return true
-        val last = lastPingAt
+        // The core keeps its last complete measurement, so figures from an
+        // earlier app session are still fresh while their age allows.
+        val last = maxOf(lastPingAt, _state.value.pingedAt)
         return last == 0L || System.currentTimeMillis() - last > maxAgeMs
     }
 
-    /**
-     * Measures the latency of every location. Blocking; can take a minute.
-     * The results land in [state] through [refresh]. Returns false when a
-     * test is already running.
-     */
+    /** A manual tap queued while a test runs: start again with this mode. */
     @Volatile
     private var pingAgain = false
+    @Volatile
+    private var pingAgainFresh = false
+    @Volatile
+    private var pingCancelled = false
 
-    fun testLocations(): Boolean {
-        // NOT @Synchronized: the slow latency probe must never block
-        // prepareForConnect()/stop() on the object monitor. Only the ping flag
-        // is atomic; refresh() keeps its own short lock.
-        // A manual tap while the automatic test is running is never ignored:
-        // it schedules one fresh pass right after the current one.
+    /**
+     * Measures the latency of every location through the core's streamed
+     * endpoint (POST /api/locations/ping with stream=true). Each result is
+     * applied to [state] as soon as it arrives, so rows fill in live instead
+     * of waiting for the slowest location. Blocking: call it from IO.
+     *
+     * [fresh] true measures every location (a user tap). False lets the core
+     * skip locations that were slow or failed in the last 10 minutes, so an
+     * automatic test stays quick. Returns true when the pass ran.
+     *
+     * NOT @Synchronized: the slow probe must never block
+     * prepareForConnect()/stop() on the object monitor.
+     */
+    fun testLocations(fresh: Boolean = true): Boolean {
         if (!_pinging.compareAndSet(false, true)) {
+            // A newer request replaces the running pass right away instead of
+            // waiting for the slow locations to finish first.
             pingAgain = true
+            pingAgainFresh = pingAgainFresh || fresh
+            runCatching { pingCall?.cancel() }
             return true
         }
+        pingCancelled = false
+        pingAgain = false
+        pingAgainFresh = false
         var failure: Throwable? = null
         try {
+            var runFresh = fresh
             do {
                 pingAgain = false
                 try {
-                    request(
-                        "POST", "/api/locations/ping",
-                        JSONObject().put("fresh", true),
-                        slowHttp
-                    )
+                    runPingStream(runFresh)
                     lastPingAt = System.currentTimeMillis()
                 } catch (t: Throwable) {
-                    failure = t
-                    break
+                    if (!pingAgain && !pingCancelled) {
+                        failure = t
+                        break
+                    }
                 }
-                runCatching { refresh() }
+                if (pingAgain) {
+                    runFresh = pingAgainFresh
+                    pingAgainFresh = false
+                    pingCancelled = false
+                }
             } while (pingAgain)
         } finally {
             pingAgain = false
+            pingAgainFresh = false
+            pingCall = null
             _pinging.value = false
-            runCatching { refresh() }
+            _state.update {
+                it.copy(
+                    pendingPings = emptySet(),
+                    pingDone = 0,
+                    pingTotal = 0
+                )
+            }
         }
         failure?.let { throw it }
         return true
+    }
+
+    /** Stops the running delay test; results that already arrived stay. */
+    fun cancelPing() {
+        pingCancelled = true
+        pingAgain = false
+        runCatching { pingCall?.cancel() }
+    }
+
+    /** One streamed measurement pass; applies NDJSON events as they come. */
+    private fun runPingStream(fresh: Boolean) {
+        val tk = token ?: error("Fox core is not running")
+        val body = JSONObject()
+            .put("codes", JSONArray())
+            .put("fresh", fresh)
+            .put("stream", true)
+            .toString()
+            .toRequestBody(JSON)
+        val request = Request.Builder()
+            .url(BASE + "/api/locations/ping")
+            .header("X-Local-Token", tk)
+            .post(body)
+            .build()
+        val call = slowHttp.newCall(request)
+        pingCall = call
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val text = resp.body?.string().orEmpty()
+                    val obj = runCatching { JSONObject(text) }.getOrNull()
+                    val msg = obj?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                    throw IllegalStateException(msg)
+                }
+                val source = resp.body?.source() ?: error("empty response")
+                while (true) {
+                    if (pingCancelled || pingAgain) break
+                    val line = source.readUtf8Line() ?: break
+                    if (line.isBlank()) continue
+                    val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    when (event.optString("type")) {
+                        "start" -> {
+                            val arr = event.optJSONArray("codes") ?: JSONArray()
+                            val codes = HashSet<String>(arr.length())
+                            for (i in 0 until arr.length()) {
+                                val c = arr.optString(i)
+                                if (c.isNotBlank()) codes += c.uppercase()
+                            }
+                            _state.update {
+                                it.copy(
+                                    pendingPings = codes,
+                                    pingDone = 0,
+                                    pingTotal = codes.size
+                                )
+                            }
+                        }
+                        "location" -> event.optJSONObject("location")?.let { applyLocationPing(it) }
+                        "result" -> event.optJSONObject("result")?.let { applyPingResult(it) }
+                        "error" -> throw IllegalStateException(
+                            branded(event.optString("error")).ifBlank { "Fox delay test failed" }
+                        )
+                    }
+                }
+            }
+        } finally {
+            if (pingCall === call) pingCall = null
+        }
+    }
+
+    /** One location's result from the stream, applied in place. */
+    private fun applyLocationPing(json: JSONObject) {
+        val loc = parseLocation(json)
+        if (loc.code.isBlank()) return
+        val code = loc.code.uppercase()
+        _state.update { cur ->
+            val updated = cur.locations.map { old ->
+                if (!old.code.equals(code, true)) return@map old
+                old.copy(
+                    name = loc.name.ifBlank { old.name },
+                    city = loc.city.ifBlank { old.city },
+                    server = loc.server.ifBlank { old.server },
+                    recommended = loc.recommended || old.recommended,
+                    pingMs = loc.pingMs,
+                    pingError = loc.pingError
+                )
+            }
+            cur.copy(
+                locations = updated,
+                pendingPings = cur.pendingPings - code,
+                pingDone = cur.pingDone + 1
+            )
+        }
+    }
+
+    /** Final result of the stream: the full sorted list and its timestamp. */
+    private fun applyPingResult(result: JSONObject) {
+        val arr = result.optJSONArray("locations") ?: JSONArray()
+        val locations = ArrayList<FoxLocation>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { locations += parseLocation(it) }
+        }
+        val at = parseTimeMs(result.optString("pinged_at"))
+            .takeIf { it > 0L } ?: System.currentTimeMillis()
+        _state.update { cur ->
+            cur.copy(
+                locations = if (locations.isEmpty()) cur.locations else locations,
+                pendingPings = emptySet(),
+                pingDone = cur.pingTotal,
+                pingedAt = maxOf(cur.pingedAt, at)
+            )
+        }
+        lastPingAt = at
     }
 
     // ---------------------------------------------------------------- settings
@@ -660,18 +878,22 @@ object FoxManager {
         val deadline = System.currentTimeMillis() + 45_000
         var lastMessage = ""
         while (System.currentTimeMillis() < deadline) {
-            refresh()
+            // Only status and the local proxy are needed while waiting; skip
+            // the account and location lists (refresh() reads them once).
+            refreshLight()
             val cur = _state.value
             val phase = cur.phase
             val msg = cur.message
             when {
                 phase == "running" && socksOpen(cur.socksPort) -> {
+                    runCatching { refresh() }
+                    val ready = _state.value
                     return FoxEndpoint(
-                        host = cur.socksHost,
-                        port = cur.socksPort,
-                        user = cur.socksUser,
-                        pass = cur.socksPass,
-                        locationName = cur.locationName
+                        host = ready.socksHost,
+                        port = ready.socksPort,
+                        user = ready.socksUser,
+                        pass = ready.socksPass,
+                        locationName = ready.locationName
                     )
                 }
                 phase == "error" -> throw IllegalStateException(
@@ -681,7 +903,7 @@ object FoxManager {
                     throw IllegalStateException(branded(msg).ifBlank { "No usable Fox account" })
             }
             lastMessage = msg
-            Thread.sleep(500)
+            Thread.sleep(250)
         }
         throw IllegalStateException(branded(lastMessage).ifBlank { "Fox proxy did not start in time" })
     }

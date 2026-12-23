@@ -603,13 +603,24 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     val recommended = stringResource(R.string.fox_recommended)
 
     // Automatic latency test: once when the list has no figures, and again
-    // only after the figures get old (see FoxManager.needsPing).
-    LaunchedEffect(fox.running, fox.locations.size) {
-        if (!fox.running || fox.locations.isEmpty()) return@LaunchedEffect
+    // only after the figures get old (see FoxManager.needsPing). It is not
+    // a fresh pass: the core keeps slow locations' last figure and skips
+    // them for a while, so opening the tab stays quick. Results stream in
+    // one by one through FoxManager.state.
+    fun warnIfNobodyAnswered() {
+        val locs = FoxManager.state.value.locations
+        if (locs.isNotEmpty() && locs.none { it.pingMs > 0L }) {
+            viewModel.postMessage(context.getString(R.string.fox_ping_none))
+        }
+    }
+
+    LaunchedEffect(fox.running, fox.locations.size, fox.accounts.size) {
+        if (!fox.running || fox.locations.isEmpty() || fox.accounts.isEmpty()) return@LaunchedEffect
         if (FoxManager.needsPing(fox.locations)) {
             val result = withContext(Dispatchers.IO) {
-                runCatching { FoxManager.testLocations() }
+                runCatching { FoxManager.testLocations(fresh = false) }
             }
+            result.onSuccess { warnIfNobodyAnswered() }
             result.onFailure {
                 viewModel.postMessage(
                     FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
@@ -618,18 +629,21 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
         }
     }
 
-    val filtered = remember(fox.locations, query, sortMode) {
+    val filtered = remember(fox.locations, query, sortMode, pinging) {
         val q = query.trim().lowercase()
         val base = if (q.isEmpty()) fox.locations else fox.locations.filter {
             it.name.lowercase().contains(q) || it.code.lowercase().contains(q) ||
                 it.city.lowercase().contains(q)
         }
-        when (sortMode) {
-            SORT_NAME -> base.sortedWith(
+        when {
+            // While a test runs, rows keep their place and update in place,
+            // so the list does not jump under the finger for every result.
+            pinging -> base
+            sortMode == SORT_NAME -> base.sortedWith(
                 compareBy<FoxLocation> { if (it.recommended) 0 else 1 }
                     .thenBy { it.name.lowercase() }
             )
-            SORT_RECOMMENDED -> base.sortedWith(
+            sortMode == SORT_RECOMMENDED -> base.sortedWith(
                 compareBy<FoxLocation> { if (it.recommended) 0 else 1 }
                     .thenBy { it.name.lowercase() }
             )
@@ -663,12 +677,13 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     }
 
     fun testAll() {
-        // Manual ping always works: while a test is running, FoxManager queues
-        // one fresh pass right after it instead of ignoring the tap.
+        // Manual ping always works: a tap while a test is running stops it
+        // and starts one fresh pass at once (no waiting for slow locations).
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { FoxManager.testLocations() }
+                runCatching { FoxManager.testLocations(fresh = true) }
             }
+            result.onSuccess { warnIfNobodyAnswered() }
             result.onFailure {
                 viewModel.postMessage(
                     FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
@@ -717,8 +732,15 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
                 .padding(horizontal = 20.dp, vertical = 2.dp)
         ) {
             Text(
-                text = if (pinging) stringResource(R.string.fox_ping_running)
-                else stringResource(R.string.fox_servers_count, filtered.size),
+                text = if (pinging) {
+                    if (fox.pingTotal > 0) {
+                        stringResource(R.string.fox_ping_progress, fox.pingDone, fox.pingTotal)
+                    } else {
+                        stringResource(R.string.fox_ping_running)
+                    }
+                } else {
+                    stringResource(R.string.fox_servers_count, filtered.size)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (pinging) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant
@@ -800,7 +822,14 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
                                     )
                                 }
                             }
-                            if (loc.pingMs > 0) {
+                            val waiting = loc.code.uppercase() in fox.pendingPings
+                            if (waiting) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            } else if (loc.pingMs > 0) {
                                 val pingColor = when {
                                     loc.pingMs < 150 -> PingGreen
                                     loc.pingMs < 400 -> scheme.primary
