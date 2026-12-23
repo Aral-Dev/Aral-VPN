@@ -21,15 +21,20 @@ import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.formatDuration
 import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.viewmodel.ConnState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * ============================================================================
@@ -51,6 +56,14 @@ class AralVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var ticker: Job? = null
 
+    /**
+     * Serializes connect and disconnect so two commands can never touch the
+     * native core, the TUN fd or the notification at the same time.
+     */
+    private val serviceMutex = Mutex()
+    /** The in-flight connect work; cancelled by a disconnect while connecting. */
+    private var connectJob: Job? = null
+
     private var startedAt = 0L
     private var totalUp = 0L
     private var totalDown = 0L
@@ -70,21 +83,33 @@ class AralVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_DISCONNECT -> scope.launch {
-                runCatching { stopAllService() }
+            ACTION_DISCONNECT -> {
+                // A disconnect during connect cancels the connect work; the stop
+                // itself waits for the mutex until the cancelled connect cleans up.
+                connectJob?.cancel()
+                scope.launch {
+                    serviceMutex.withLock { runCatching { stopAllService() } }
+                }
             }
             // ACTION_CONNECT or system relaunch (null). Any unexpected failure
             // becomes a clean error + DISCONNECTED state, never a crash.
-            else -> scope.launch {
-                try {
-                    connect()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    runCatching {
-                        val msg = getString(R.string.engine_failed) +
-                                (t.message?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
-                        fail(msg)
+            else -> {
+                if (connectJob?.isActive == true) return START_STICKY
+                connectJob = scope.launch {
+                    serviceMutex.withLock {
+                        try {
+                            connect()
+                        } catch (e: CancellationException) {
+                            // Cancelled by a disconnect: undo whatever was set up.
+                            runCatching { stopAllService() }
+                            throw e
+                        } catch (t: Throwable) {
+                            runCatching {
+                                val msg = getString(R.string.engine_failed) +
+                                        (t.message?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+                                fail(msg)
+                            }
+                        }
                     }
                 }
             }
@@ -121,7 +146,7 @@ class AralVpnService : VpnService() {
         val profile: ProxyProfile?
         if (selectedId == FoxManager.FOX_ID) {
             val endpoint = runCatching {
-                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     FoxManager.prepareForConnect(applicationContext)
                 }
             }.getOrElse { e ->
@@ -164,9 +189,18 @@ class AralVpnService : VpnService() {
             return
         }
 
-        AralCoreManager.initEnv(applicationContext)
+        withContext(Dispatchers.IO) { AralCoreManager.initEnv(applicationContext) }
 
-        val vpn = establishTun(settings)
+        // Blocking TUN setup on the IO pool. If connect is cancelled while the
+        // fd is being created, close it right away so it cannot leak.
+        val vpn = withContext(Dispatchers.IO) {
+            val built = establishTun(settings)
+            if (!isActive) {
+                runCatching { built?.close() }
+                throw CancellationException("connect cancelled")
+            }
+            built
+        }
         if (vpn == null) {
             fail(getString(R.string.tun_failed))
             return
@@ -174,7 +208,10 @@ class AralVpnService : VpnService() {
         tun = vpn
 
         // Hand the TUN fd to the in-process core (v2rayNG startCoreLoop).
-        if (!AralCoreManager.startCoreLoop(profile, settings, vpn.fd)) {
+        val coreStarted = withContext(Dispatchers.IO) {
+            AralCoreManager.startCoreLoop(profile, settings, vpn.fd)
+        }
+        if (!coreStarted) {
             val msg = getString(R.string.engine_failed) +
                     (AralCoreManager.lastError?.let { ": $it" } ?: "")
             try { vpn.close() } catch (_: Exception) { }
@@ -320,14 +357,14 @@ class AralVpnService : VpnService() {
 
     // ----------------------------------------------------------- disconnect
 
-    private suspend fun stopAllService() {
+    private suspend fun stopAllService() = withContext(NonCancellable) {
         ticker?.cancel()
         ticker = null
         flushUsageIfDue(force = true)
-        AralCoreManager.stopCoreLoop()
+        withContext(Dispatchers.IO) { AralCoreManager.stopCoreLoop() }
         if (usingFox) {
             usingFox = false
-            kotlinx.coroutines.withContext(Dispatchers.IO) { FoxManager.stop() }
+            withContext(Dispatchers.IO) { FoxManager.stop() }
         }
         try { tun?.close() } catch (_: Exception) { }
         tun = null
@@ -415,7 +452,10 @@ class AralVpnService : VpnService() {
 
     override fun onRevoke() {
         // Permission revoked from system settings — tear everything down.
-        scope.launch { stopAllService() }
+        connectJob?.cancel()
+        scope.launch {
+            serviceMutex.withLock { runCatching { stopAllService() } }
+        }
     }
 
     override fun onDestroy() {
