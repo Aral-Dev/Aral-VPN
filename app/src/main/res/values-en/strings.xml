@@ -342,7 +342,7 @@
     <string name="method_aral_sub">My own servers and subscriptions</string>
     <string name="dns_presets">Quick DNS</string>
     <string name="iran_bypass">Bypass VPN for Iranian apps</string>
-    <string name="iran_bypass_hint">Iranian apps such as banks and shops skip the VPN.</string>
+    <string name="iran_bypass_hint">Only listed Iranian apps and packages ending in .ir skip the VPN.</string>
     <string name="block_ads">Block ads</string>
     <string name="fox_usage_rate">Used</string>
     <string name="fox_usage_total">Total quota</string>

@@ -342,7 +342,7 @@
     <string name="method_aral_sub">سرورها و اشتراک‌های خودم</string>
     <string name="dns_presets">DNS سریع</string>
     <string name="iran_bypass">عبور مستقیم برنامه‌های ایرانی</string>
-    <string name="iran_bypass_hint">برنامه‌های ایرانی مثل بانک‌ها و فروشگاه‌ها از VPN رد می‌شوند.</string>
+    <string name="iran_bypass_hint">فقط برنامه‌های ایرانیِ فهرست‌شده و بسته‌های با پسوند .ir از VPN رد می‌شوند.</string>
     <string name="block_ads">مسدود کردن تبلیغات</string>
     <string name="fox_usage_rate">درصد مصرف</string>
     <string name="fox_usage_total">کل سهمیه</string>

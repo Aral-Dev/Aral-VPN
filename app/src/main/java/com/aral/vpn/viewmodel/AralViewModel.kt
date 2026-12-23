@@ -227,6 +227,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         viewModelScope.launch {
+            store.migrateIranBypassDefault()
             var firstEmission = true
             store.settings.collect { settings ->
                 _settings.value = settings

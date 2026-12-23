@@ -1,6 +1,8 @@
 package com.aral.vpn.core
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -28,8 +30,8 @@ data class AppSettings(
     val splitApps: Set<String> = emptySet(),
     /** Refresh subscriptions once per day when the app opens. */
     val autoSyncSubs: Boolean = true,
-    /** Send Iranian apps and domains outside the tunnel. */
-    val iranBypass: Boolean = true,
+    /** Send listed Iranian apps and domains outside the tunnel (off by default). */
+    val iranBypass: Boolean = false,
     /** Block ad and tracker domains through the Xray geosite rule. */
     val blockAds: Boolean = false
 )
@@ -61,6 +63,7 @@ class SettingsStore(private val context: Context) {
         val KEY_SPLIT_APPS = stringPreferencesKey("split_apps")
         val KEY_AUTO_SYNC_SUBS = booleanPreferencesKey("auto_sync_subs")
         val KEY_IRAN_BYPASS = booleanPreferencesKey("iran_bypass")
+        val KEY_IRAN_BYPASS_MIGRATED = booleanPreferencesKey("iran_bypass_migrated")
         val KEY_BLOCK_ADS = booleanPreferencesKey("block_ads")
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
@@ -89,7 +92,7 @@ class SettingsStore(private val context: Context) {
                 .filter { it.isNotEmpty() }
                 .toSet(),
             autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true,
-            iranBypass = p[KEY_IRAN_BYPASS] ?: true,
+            iranBypass = p[KEY_IRAN_BYPASS] ?: false,
             blockAds = p[KEY_BLOCK_ADS] ?: false
         )
     }
@@ -132,6 +135,37 @@ class SettingsStore(private val context: Context) {
     suspend fun setIranBypass(value: Boolean) {
         context.aralDataStore.edit { it[KEY_IRAN_BYPASS] = value }
     }
+
+    /**
+     * One-time migration for the default-off Iran bypass.
+     *
+     * Existing users keep their previous choice: the old default was on, so a
+     * user who never touched the toggle keeps `true`; an explicit `false` stays.
+     * Fresh installs start with the bypass off.
+     */
+    suspend fun migrateIranBypassDefault() {
+        context.aralDataStore.edit { p ->
+            if (p[KEY_IRAN_BYPASS_MIGRATED] == true) return@edit
+            val existingUser = p.asMap().isNotEmpty() || isUpgradedInstall()
+            val current = p[KEY_IRAN_BYPASS]
+            p[KEY_IRAN_BYPASS] = current ?: existingUser
+            p[KEY_IRAN_BYPASS_MIGRATED] = true
+        }
+    }
+
+    /** True when the app was installed before and updated (not a fresh install). */
+    private fun isUpgradedInstall(): Boolean = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.lastUpdateTime > info.firstInstallTime + 60_000L
+    }.getOrDefault(false)
 
     suspend fun setBlockAds(value: Boolean) {
         context.aralDataStore.edit { it[KEY_BLOCK_ADS] = value }
