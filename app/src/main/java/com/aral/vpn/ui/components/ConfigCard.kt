@@ -48,11 +48,18 @@ import com.aral.vpn.ui.theme.PingGreen
 import com.aral.vpn.ui.theme.PingRed
 import com.aral.vpn.ui.theme.PingYellow
 
+/** Localized ping text; unsupported protocols show a clear label, not a number. */
+@Composable
+fun pingText(ping: Int?): String =
+    if (ping == AralCoreManager.PING_UNSUPPORTED) stringResource(R.string.ping_unsupported)
+    else formatPing(ping)
+
 /** Animated colored ping dot: green <150ms, yellow <400ms, red otherwise. */
 @Composable
 fun PingDot(ping: Int?, modifier: Modifier = Modifier) {
     val color = when {
-        ping == null || ping == AralCoreManager.PING_FAIL -> PingGray
+        ping == null || ping == AralCoreManager.PING_FAIL ||
+            ping == AralCoreManager.PING_UNSUPPORTED -> PingGray
         ping == AralCoreManager.PING_TESTING -> PingYellow
         ping < 150 -> PingGreen
         ping < 400 -> PingYellow
@@ -146,17 +153,18 @@ fun ConfigCard(
             }
             Spacer(Modifier.width(6.dp))
             val pingTint = when {
-                ping == null -> scheme.onSurfaceVariant
+                ping == null || ping == AralCoreManager.PING_UNSUPPORTED -> scheme.onSurfaceVariant
                 ping == AralCoreManager.PING_FAIL -> PingRed
                 ping == AralCoreManager.PING_TESTING -> PingYellow
                 ping < 150 -> PingGreen
                 ping < 400 -> PingYellow
                 else -> PingRed
             }
-            val pingBg = if (ping == null) scheme.surfaceVariant.copy(alpha = 0.6f)
+            val pingBg = if (ping == null || ping == AralCoreManager.PING_UNSUPPORTED)
+                scheme.surfaceVariant.copy(alpha = 0.6f)
             else pingTint.copy(alpha = if (isDark) 0.16f else 0.12f)
             Text(
-                text = formatPing(ping),
+                text = pingText(ping),
                 style = MaterialTheme.typography.labelSmall,
                 color = pingTint,
                 fontFamily = FontFamily.Monospace,

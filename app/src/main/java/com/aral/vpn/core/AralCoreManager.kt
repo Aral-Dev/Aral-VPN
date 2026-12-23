@@ -32,6 +32,8 @@ object AralCoreManager {
     /** Ping sentinel values shared with the UI (was TcpingService). */
     const val PING_TESTING = -2
     const val PING_FAIL = -1
+    /** The protocol has no Xray outbound (hysteria2, tuic, juicity): never tested. */
+    const val PING_UNSUPPORTED = -3
 
     /**
      * Multi-site real-ping targets (tested through the node, exactly like
@@ -237,6 +239,12 @@ object AralCoreManager {
      * builds a minimal config and asks the core to time an HTTP request.
      */
     fun measureDelay(profile: ProxyProfile, settings: AppSettings, testUrl: String): Long {
+        // Unsupported protocols have no core outbound; never build a config for
+        // them (the old fallback turned them into a direct "freedom" outbound).
+        if (!AralConfigManager.isProtocolSupported(profile)) {
+            appendLog("delay test skipped (${profile.name}): unsupported ${profile.protocol}")
+            return PING_UNSUPPORTED.toLong()
+        }
         val url = testUrl.ifBlank { "https://www.gstatic.com/generate_204" }
         // The SOCKS port is reserved for the whole test: two parallel tests must
         // never be handed the same loopback port, or the later one dies with

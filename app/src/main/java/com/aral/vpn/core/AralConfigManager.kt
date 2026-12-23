@@ -347,9 +347,11 @@ object AralConfigManager {
             }
 
             else -> {
-                // hysteria2 / tuic / juicity are not Xray protocols; the service
-                // rejects them with a clear message before reaching this point.
-                outbound.put("protocol", "freedom")
+                // hysteria2 / tuic / juicity are not Xray protocols. Never fall
+                // back to freedom: that would silently send traffic direct.
+                throw IllegalArgumentException(
+                    "Unsupported protocol: ${profile.protocol}"
+                )
             }
         }
         outbound.put("settings", settings)

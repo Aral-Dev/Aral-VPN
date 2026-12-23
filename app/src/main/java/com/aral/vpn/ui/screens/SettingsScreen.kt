@@ -70,10 +70,10 @@ import androidx.compose.ui.unit.dp
 import com.aral.vpn.BuildConfig
 import com.aral.vpn.R
 import com.aral.vpn.core.AralCoreManager
-import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.PingDot
+import com.aral.vpn.ui.components.pingText
 import com.aral.vpn.viewmodel.AralViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -486,7 +486,7 @@ private fun SitePingCell(name: String, ms: Int?, modifier: Modifier = Modifier) 
         )
         Spacer(Modifier.weight(1f))
         Text(
-            text = formatPing(ms),
+            text = pingText(ms),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = FontFamily.Monospace,
                 textDirection = TextDirection.Ltr

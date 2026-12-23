@@ -20,6 +20,7 @@
     <!-- Configs screen -->
     <string name="ping_all">تست همه</string>
     <string name="ping">پینگ</string>
+    <string name="ping_unsupported">پشتیبانی نمی‌شود</string>
     <string name="empty_configs">هنوز کانفیگی اضافه نشده است.\nبا دکمه + یک سابسکریپشن یا کانفیگ اضافه کنید.</string>
     <string name="servers_count">%1$d کانفیگ</string>
     <string name="best_ping">بهترین پینگ‌ها</string>

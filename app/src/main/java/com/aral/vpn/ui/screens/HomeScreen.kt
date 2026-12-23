@@ -75,7 +75,6 @@ import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.formatBytes
 import com.aral.vpn.core.GeoIp
-import com.aral.vpn.core.formatPing
 import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConnectButton
@@ -84,6 +83,7 @@ import com.aral.vpn.ui.components.HomeGlobe
 import com.aral.vpn.ui.components.globeDrag
 import com.aral.vpn.ui.components.rememberGlobeState
 import com.aral.vpn.ui.components.PingDot
+import com.aral.vpn.ui.components.pingText
 import com.aral.vpn.ui.components.StatusChip
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.ui.theme.PingGreen
@@ -239,7 +239,7 @@ fun HomeScreen(
             TrafficCard(
                 download = formatBytes(down),
                 upload = formatBytes(up),
-                ping = formatPing(selectedProfile?.let { pings[it.id] })
+                ping = pingText(selectedProfile?.let { pings[it.id] })
             )
         }
 

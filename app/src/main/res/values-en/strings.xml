@@ -20,6 +20,7 @@
     <!-- Configs screen -->
     <string name="ping_all">Ping all</string>
     <string name="ping">Ping</string>
+    <string name="ping_unsupported">Not supported</string>
     <string name="empty_configs">No configs yet.\nUse the + button to add a subscription or a config.</string>
     <string name="servers_count">%1$d configs</string>
     <string name="best_ping">Best ping</string>
