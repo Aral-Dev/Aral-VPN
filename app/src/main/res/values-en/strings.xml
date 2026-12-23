@@ -287,6 +287,9 @@
     <string name="fox_ping_running">Testing…</string>
     <string name="fox_ping_progress">Testing… %1$d of %2$d</string>
     <string name="fox_ping_none">No location answered the delay test. Check your connection or Firefox Account.</string>
+    <string name="fox_ping_no_account">Add a Firefox Account first to measure pings.</string>
+    <string name="fox_ping_reauth">The Firefox Account needs a new sign-in. Use Sign in again in the Accounts tab.</string>
+    <string name="fox_update">Update</string>
     <string name="fox_no_results">No country found.</string>
     <string name="fox_servers_empty">No locations yet. Sign in with a Firefox Account first.</string>
     <string name="fox_add_account_short">Add</string>

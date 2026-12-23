@@ -287,6 +287,9 @@
     <string name="fox_ping_running">در حال تست…</string>
     <string name="fox_ping_progress">در حال تست… %1$d از %2$d</string>
     <string name="fox_ping_none">هیچ لوکیشنی به تست تأخیر پاسخ نداد. اتصال یا حساب فایرفاکس را بررسی کنید.</string>
+    <string name="fox_ping_no_account">برای گرفتن پینگ، ابتدا یک حساب فایرفاکس اضافه کنید.</string>
+    <string name="fox_ping_reauth">حساب فایرفاکس نیاز به ورود دوباره دارد. در تب حساب‌ها «ورود دوباره» را بزنید.</string>
+    <string name="fox_update">به‌روزرسانی</string>
     <string name="fox_no_results">کشوری پیدا نشد.</string>
     <string name="fox_servers_empty">هنوز لوکیشنی نیست. اول با حساب فایرفاکس وارد شوید.</string>
     <string name="fox_add_account_short">افزودن</string>

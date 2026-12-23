@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
@@ -132,6 +133,8 @@ import com.aral.vpn.ui.theme.PingYellow
 import com.aral.vpn.viewmodel.AralViewModel
 import com.aral.vpn.viewmodel.ConnState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -211,8 +214,22 @@ fun FoxAppScreen(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit =
         }
     }
 
+    // Starts the bundled core once, then keeps its state fresh: accounts and
+    // locations that the core detects later show up without a button, and a
+    // core that stopped is started again.
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { FoxManager.ensureStarted(context) }
+        while (isActive) {
+            delay(5000)
+            withContext(Dispatchers.IO) {
+                val cur = FoxManager.state.value
+                if (cur.running && FoxManager.isAlive()) {
+                    FoxManager.refresh()
+                } else if (!cur.starting) {
+                    FoxManager.ensureStarted(context)
+                }
+            }
+        }
     }
 
     LaunchedEffect(message) {
@@ -593,6 +610,19 @@ private const val SORT_PING = 0
 private const val SORT_NAME = 1
 private const val SORT_RECOMMENDED = 2
 
+/** Core ping errors that have a clear action for the user. */
+private fun foxPingError(context: Context, message: String?): String {
+    val raw = message.orEmpty()
+    val low = raw.lowercase()
+    return when {
+        low.contains("no enabled account") || low.contains("no accounts") ->
+            context.getString(R.string.fox_ping_no_account)
+        low.contains("credential was rejected") || low.contains("sign the account in again") ->
+            context.getString(R.string.fox_ping_reauth)
+        else -> FoxManager.branded(raw).ifBlank { context.getString(R.string.fox_failed) }
+    }
+}
+
 @Composable
 private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     val context = LocalContext.current
@@ -600,6 +630,7 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     val pinging by FoxManager.pinging.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableIntStateOf(SORT_PING) }
+    var updating by remember { mutableStateOf(false) }
     val recommended = stringResource(R.string.fox_recommended)
 
     // Automatic latency test: once when the list has no figures, and again
@@ -623,9 +654,22 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
             }
             result.onSuccess { warnIfNobodyAnswered() }
             result.onFailure {
-                viewModel.postMessage(
-                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
-                )
+                viewModel.postMessage(foxPingError(context, it.message))
+            }
+        }
+    }
+
+    // While the tab stays open, stale pings are measured again by themselves
+    // (never a fresh pass: the core skips slow locations).
+    LaunchedEffect(fox.running, fox.accounts.size) {
+        while (isActive) {
+            delay(30_000)
+            val cur = FoxManager.state.value
+            if (!cur.running || cur.accounts.isEmpty() || cur.locations.isEmpty()) continue
+            if (FoxManager.needsPing(cur.locations) && !FoxManager.pinging.value) {
+                withContext(Dispatchers.IO) {
+                    runCatching { FoxManager.testLocations(fresh = false) }
+                }
             }
         }
     }
@@ -682,25 +726,56 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
         // and starts one fresh pass at once (no waiting for slow locations).
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { FoxManager.testLocations(fresh = true) }
+                runCatching {
+                    // Pick up an account or a new core state before testing.
+                    FoxManager.refresh()
+                    FoxManager.testLocations(fresh = true)
+                }
             }
             result.onSuccess { warnIfNobodyAnswered() }
             result.onFailure {
-                viewModel.postMessage(
-                    FoxManager.branded(it.message ?: context.getString(R.string.fox_failed))
-                )
+                viewModel.postMessage(foxPingError(context, it.message))
             }
         }
     }
 
+    fun updateAll() {
+        // Update: reload accounts, locations and settings now, check every
+        // account again with Firefox in the background, then run a fresh
+        // ping pass at once (a running pass is replaced, not waited for).
+        if (updating) return
+        updating = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!FoxManager.ensureStarted(context)) {
+                        error(FoxManager.state.value.error ?: context.getString(R.string.fox_failed))
+                    }
+                    FoxManager.refresh()
+                }
+            }
+            result.onFailure {
+                updating = false
+                viewModel.postMessage(foxPingError(context, it.message))
+            }
+            if (result.isFailure) return@launch
+            scope.launch(Dispatchers.IO) {
+                runCatching { FoxManager.recheckAccounts() }
+            }
+            updating = false
+            testAll()
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        // Soft, borderless search field + sort + ping, all rounded.
+        // Compact toolbar: search field, sort, update, ping (40dp controls
+        // leave room for the search field on narrow screens).
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
             FoxSearchField(
                 value = query,
@@ -709,18 +784,34 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
             )
             FoxSortButton(sortMode) { sortMode = it }
             FilledTonalIconButton(
+                onClick = { updateAll() },
+                enabled = !updating,
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.size(40.dp)
+            ) {
+                if (updating) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                } else {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.fox_update),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            FilledTonalIconButton(
                 onClick = { testAll() },
                 enabled = fox.running,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.size(48.dp)
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.size(40.dp)
             ) {
                 if (pinging) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 } else {
                     Icon(
                         Icons.Filled.Speed,
                         contentDescription = stringResource(R.string.fox_ping_all),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -732,19 +823,23 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 2.dp)
         ) {
+            val noAccount = !pinging && fox.running && fox.accounts.isEmpty()
             Text(
-                text = if (pinging) {
-                    if (fox.pingTotal > 0) {
+                text = when {
+                    pinging -> if (fox.pingTotal > 0) {
                         stringResource(R.string.fox_ping_progress, fox.pingDone, fox.pingTotal)
                     } else {
                         stringResource(R.string.fox_ping_running)
                     }
-                } else {
-                    stringResource(R.string.fox_servers_count, filtered.size)
+                    noAccount -> stringResource(R.string.fox_ping_no_account)
+                    else -> stringResource(R.string.fox_servers_count, filtered.size)
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (pinging) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
+                color = when {
+                    pinging -> MaterialTheme.colorScheme.primary
+                    noAccount -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
         }
 
@@ -896,7 +991,7 @@ private fun FoxSearchField(
         modifier = modifier,
         decorationBox = { inner ->
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(13.dp),
                 color = scheme.surfaceVariant.copy(alpha = 0.6f),
                 border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.3f))
             ) {
@@ -904,16 +999,16 @@ private fun FoxSearchField(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .padding(start = 12.dp, end = 2.dp)
+                        .height(40.dp)
+                        .padding(start = 10.dp, end = 2.dp)
                 ) {
                     Icon(
                         Icons.Filled.Search,
                         contentDescription = null,
                         tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) {
                             Text(
@@ -929,13 +1024,13 @@ private fun FoxSearchField(
                     if (value.isNotEmpty()) {
                         IconButton(
                             onClick = { onValueChange("") },
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.fox_clear_search),
                                 tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -951,12 +1046,12 @@ private fun FoxSortButton(selected: Int, onSelect: (Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(13.dp),
             color = scheme.surfaceVariant.copy(alpha = 0.6f),
             border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.3f)),
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .size(40.dp)
+                .clip(RoundedCornerShape(13.dp))
                 .clickable { open = true }
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -964,7 +1059,7 @@ private fun FoxSortButton(selected: Int, onSelect: (Int) -> Unit) {
                     Icons.Filled.SwapVert,
                     contentDescription = stringResource(R.string.fox_sort),
                     tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

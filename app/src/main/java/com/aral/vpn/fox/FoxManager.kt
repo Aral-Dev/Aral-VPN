@@ -240,6 +240,9 @@ object FoxManager {
         }
     }
 
+    /** True while the bundled core process is alive. */
+    fun isAlive(): Boolean = process?.isAlive == true
+
     /** Stops the Fox core process (used when a Fox VPN connection ends). */
     @Synchronized
     fun stop() {
@@ -615,6 +618,28 @@ object FoxManager {
         if (changed) refresh()
     }
 
+    /**
+     * Asks the core to check every enabled account again with Firefox
+     * (fresh token and quota). The ping test needs a usable account, so this
+     * is the "kick" the Update button gives when pings do not start.
+     * Blocking: call it from a background thread.
+     */
+    fun recheckAccounts(joinMs: Long = 30_000L): Boolean {
+        if (token == null) return false
+        val enabled = _state.value.accounts.filter { it.enabled }
+        if (enabled.isEmpty()) return false
+        val threads = enabled.map { acc ->
+            Thread {
+                runCatching {
+                    request("POST", "/api/accounts/${acc.id}/refresh", JSONObject())
+                }
+            }.also { it.isDaemon = true; it.start() }
+        }
+        threads.forEach { runCatching { it.join(joinMs) } }
+        refresh()
+        return true
+    }
+
     /** Selects a Mozilla location; "" is the recommended location. */
     fun setLocation(country: String) {
         request("POST", "/api/location", JSONObject().put("country", country))
@@ -626,7 +651,7 @@ object FoxManager {
      * is older than [maxAgeMs]. Keeps the automatic test from running every
      * time the Servers tab opens.
      */
-    fun needsPing(locations: List<FoxLocation>, maxAgeMs: Long = 15L * 60L * 1000L): Boolean {
+    fun needsPing(locations: List<FoxLocation>, maxAgeMs: Long = 10L * 60L * 1000L): Boolean {
         if (locations.isEmpty()) return false
         val hasFigures = locations.any { it.pingMs > 0 || it.pingError.isNotBlank() }
         if (!hasFigures) return true
