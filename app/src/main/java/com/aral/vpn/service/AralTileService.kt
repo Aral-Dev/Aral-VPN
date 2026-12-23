@@ -29,16 +29,20 @@ class AralTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (isConnected()) {
-            AralVpnService.start(this, AralVpnService.ACTION_DISCONNECT)
-            updateTile()
-            return
-        }
-        val permissionIntent = VpnService.prepare(this)
-        if (permissionIntent != null) {
-            openApp()
-        } else {
-            AralVpnService.start(this, AralVpnService.ACTION_CONNECT)
+        // The tile can be tapped while it is being removed or the pref is stale;
+        // never let that crash the system UI.
+        runCatching {
+            if (isConnected()) {
+                AralVpnService.start(this, AralVpnService.ACTION_DISCONNECT)
+                updateTile()
+                return
+            }
+            val permissionIntent = VpnService.prepare(this)
+            if (permissionIntent != null) {
+                openApp()
+            } else {
+                AralVpnService.start(this, AralVpnService.ACTION_CONNECT)
+            }
         }
     }
 
@@ -59,19 +63,24 @@ class AralTileService : TileService() {
     }
 
     private fun updateTile() {
-        val tile: Tile = qsTile ?: return
-        val connected = isConnected()
-        tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = getString(R.string.app_name)
-        tile.contentDescription = getString(
-            if (connected) R.string.status_connected else R.string.status_disconnected
-        )
-        tile.updateTile()
+        // A removed or stale tile can return null or reject the update.
+        runCatching {
+            val tile: Tile = qsTile ?: return
+            val connected = isConnected()
+            tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            tile.label = getString(R.string.app_name)
+            tile.contentDescription = getString(
+                if (connected) R.string.status_connected else R.string.status_disconnected
+            )
+            tile.updateTile()
+        }
     }
 
-    private fun isConnected(): Boolean = getSharedPreferences(
-        AralVpnService.BOOT_PREFS, MODE_PRIVATE
-    ).getBoolean(AralVpnService.PREF_TILE_CONNECTED, false)
+    private fun isConnected(): Boolean = runCatching {
+        getSharedPreferences(
+            AralVpnService.BOOT_PREFS, MODE_PRIVATE
+        ).getBoolean(AralVpnService.PREF_TILE_CONNECTED, false)
+    }.getOrDefault(false)
 
     companion object {
         /** Asks the system to redraw the tile after a state change. */

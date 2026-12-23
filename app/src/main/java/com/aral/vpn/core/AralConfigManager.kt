@@ -20,9 +20,49 @@ import org.json.JSONObject
  *  - routing: port 53 from the tun inbound hijacked to dns-out, DNS module
  *    routed via proxy, domainStrategy AsIs
  */
+/** Random login for the local SOCKS inbound of one VPN session. */
+class SocksAuth(val user: String, val pass: String)
+
 object AralConfigManager {
 
     const val TUN_MTU = 1500
+
+    /** Credentials of the local SOCKS inbound; app requests use the same login. */
+    @Volatile
+    var vpnSocksAuth: SocksAuth? = null
+        private set
+
+    @Volatile
+    private var authenticatorInstalled = false
+
+    private fun newSocksAuth(): SocksAuth = SocksAuth(
+        user = "aral" + (100000..999999).random(),
+        pass = (1..24).map {
+            "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789".random()
+        }.joinToString("")
+    )
+
+    /**
+     * Java's SOCKS client reads its user/password from the process default
+     * authenticator. It answers only for loopback, so no other host can use it.
+     */
+    private fun installSocksAuthenticator() {
+        if (authenticatorInstalled) return
+        synchronized(this) {
+            if (authenticatorInstalled) return
+            java.net.Authenticator.setDefault(object : java.net.Authenticator() {
+                override fun getPasswordAuthentication(): java.net.PasswordAuthentication? {
+                    val auth = vpnSocksAuth ?: return null
+                    val host = requestingHost ?: return null
+                    if (host == "127.0.0.1" || host == "localhost") {
+                        return java.net.PasswordAuthentication(auth.user, auth.pass.toCharArray())
+                    }
+                    return null
+                }
+            })
+            authenticatorInstalled = true
+        }
+    }
     private const val LEVEL = 8
     private const val TAG_PROXY = "proxy"
     private const val TAG_DIRECT = "direct"
@@ -61,7 +101,10 @@ object AralConfigManager {
     /** Full runtime config with the `tun` inbound for VPN mode. */
     fun buildVpnConfig(profile: ProxyProfile, settings: AppSettings): String {
         val root = baseTemplate()
-        configureInbounds(root, withTun = true, socksPort = settings.socksPort)
+        val auth = newSocksAuth()
+        vpnSocksAuth = auth
+        installSocksAuthenticator()
+        configureInbounds(root, withTun = true, socksPort = settings.socksPort, auth = auth)
         configureDnsAndRouting(root, settings, profile)
         root.put("outbounds", buildOutbounds(profile))
         return root.toString()
@@ -82,7 +125,7 @@ object AralConfigManager {
         // Every delay test starts its own temporary Xray instance. They MUST NOT
         // share the app's SOCKS port: with a fixed port the second parallel test
         // fails to bind ("address already in use") and the whole batch errors out.
-        configureInbounds(root, withTun = false, socksPort = socksPort)
+        configureInbounds(root, withTun = false, socksPort = socksPort, auth = newSocksAuth())
         val outbounds = buildOutbounds(profile)
         for (i in 0 until outbounds.length()) outbounds.getJSONObject(i).remove("mux")
         root.put("outbounds", outbounds)
@@ -131,7 +174,8 @@ object AralConfigManager {
     private fun configureInbounds(
         root: JSONObject,
         withTun: Boolean,
-        socksPort: Int
+        socksPort: Int,
+        auth: SocksAuth?
     ) {
         val inbounds = JSONArray()
 
@@ -145,10 +189,18 @@ object AralConfigManager {
             .put("listen", "127.0.0.1")
             .put("port", socksPort)
             .put("protocol", "socks")
-            .put(
-                "settings",
-                JSONObject().put("auth", "noauth").put("udp", true).put("userLevel", LEVEL)
-            )
+            .put("settings", JSONObject().apply {
+                if (auth != null) {
+                    put("auth", "password")
+                    put(
+                        "accounts",
+                        JSONArray().put(JSONObject().put("user", auth.user).put("pass", auth.pass))
+                    )
+                } else {
+                    put("auth", "noauth")
+                }
+                put("udp", true).put("userLevel", LEVEL)
+            })
             .put("sniffing", sniffing)
         inbounds.put(socks)
 

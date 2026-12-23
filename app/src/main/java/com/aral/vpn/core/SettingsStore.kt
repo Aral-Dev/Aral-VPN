@@ -33,7 +33,9 @@ data class AppSettings(
     /** Send listed Iranian apps and domains outside the tunnel (off by default). */
     val iranBypass: Boolean = false,
     /** Block ad and tracker domains through the Xray geosite rule. */
-    val blockAds: Boolean = false
+    val blockAds: Boolean = false,
+    /** Show the server country flag; off by default (no extra lookups). */
+    val countryFlags: Boolean = false
 )
 
 private val Context.aralDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -65,6 +67,7 @@ class SettingsStore(private val context: Context) {
         val KEY_IRAN_BYPASS = booleanPreferencesKey("iran_bypass")
         val KEY_IRAN_BYPASS_MIGRATED = booleanPreferencesKey("iran_bypass_migrated")
         val KEY_BLOCK_ADS = booleanPreferencesKey("block_ads")
+        val KEY_COUNTRY_FLAGS = booleanPreferencesKey("country_flags")
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
@@ -93,7 +96,8 @@ class SettingsStore(private val context: Context) {
                 .toSet(),
             autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true,
             iranBypass = p[KEY_IRAN_BYPASS] ?: false,
-            blockAds = p[KEY_BLOCK_ADS] ?: false
+            blockAds = p[KEY_BLOCK_ADS] ?: false,
+            countryFlags = p[KEY_COUNTRY_FLAGS] ?: false
         )
     }
 
@@ -171,45 +175,74 @@ class SettingsStore(private val context: Context) {
         context.aralDataStore.edit { it[KEY_BLOCK_ADS] = value }
     }
 
+    suspend fun setCountryFlags(value: Boolean) {
+        context.aralDataStore.edit { it[KEY_COUNTRY_FLAGS] = value }
+    }
+
     // -------------------------------------------------------- subscriptions
 
+    private fun subsToJson(subs: List<UserSubscription>): String = JSONArray().apply {
+        subs.forEach { s ->
+            put(
+                JSONObject()
+                    .put("name", s.name)
+                    .put("url", s.url)
+                    .put("lastSync", s.lastSync)
+                    .put("pinned", s.pinned)
+                    .put("upload", s.upload)
+                    .put("download", s.download)
+                    .put("total", s.total)
+                    .put("expire", s.expire)
+            )
+        }
+    }.toString()
+
     suspend fun saveSubs(subs: List<UserSubscription>) {
-        context.aralDataStore.edit {
-            it[KEY_SUBS] = JSONArray().apply {
-                subs.forEach { s ->
-                    put(
-                        JSONObject()
-                            .put("name", s.name)
-                            .put("url", s.url)
-                            .put("lastSync", s.lastSync)
-                            .put("pinned", s.pinned)
-                            .put("upload", s.upload)
-                            .put("download", s.download)
-                            .put("total", s.total)
-                            .put("expire", s.expire)
-                    )
-                }
-            }.toString()
+        context.aralDataStore.edit { it[KEY_SUBS] = subsToJson(subs) }
+    }
+
+    /** Read-modify-write of the subscription list in one atomic DataStore edit. */
+    suspend fun updateSubs(transform: (List<UserSubscription>) -> List<UserSubscription>) {
+        context.aralDataStore.edit { prefs ->
+            prefs[KEY_SUBS] = subsToJson(transform(parseSubs(prefs[KEY_SUBS] ?: "[]")))
         }
     }
 
     // -------------------------------------------------------------- profiles
 
+    private fun profilesToJson(profiles: List<ProxyProfile>): String = JSONArray().apply {
+        profiles.forEach { profile -> put(profile.toStorageJson()) }
+    }.toString()
+
+    private fun parseProfiles(json: String): List<ProxyProfile> = try {
+        val arr = JSONArray(json)
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { proxyProfileFromJson(it) }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     suspend fun saveProfiles(key: Preferences.Key<String>, profiles: List<ProxyProfile>) {
-        context.aralDataStore.edit {
-            it[key] = JSONArray().apply {
-                profiles.forEach { profile -> put(profile.toStorageJson()) }
-            }.toString()
+        context.aralDataStore.edit { it[key] = profilesToJson(profiles) }
+    }
+
+    /**
+     * Read-modify-write of a profile list inside one DataStore edit. A sync and
+     * a manual add running at the same time can no longer overwrite each other.
+     */
+    suspend fun updateProfiles(
+        key: Preferences.Key<String>,
+        transform: (List<ProxyProfile>) -> List<ProxyProfile>
+    ) {
+        context.aralDataStore.edit { prefs ->
+            prefs[key] = profilesToJson(transform(parseProfiles(prefs[key] ?: "[]")))
         }
     }
 
     suspend fun readProfiles(key: Preferences.Key<String>): List<ProxyProfile> =
         try {
-            val json = context.aralDataStore.data.first()[key] ?: "[]"
-            val arr = JSONArray(json)
-            (0 until arr.length()).mapNotNull { i ->
-                arr.optJSONObject(i)?.let { proxyProfileFromJson(it) }
-            }
+            parseProfiles(context.aralDataStore.data.first()[key] ?: "[]")
         } catch (_: Exception) {
             emptyList()
         }

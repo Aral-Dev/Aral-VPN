@@ -7,6 +7,8 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -28,6 +30,17 @@ object GeoIp {
 
     private val memo = ConcurrentHashMap<String, GeoCountry>()
 
+    /** One proxy client per local SOCKS port; used when the VPN is connected. */
+    private val tunnelClients = ConcurrentHashMap<Int, OkHttpClient>()
+
+    private fun clientFor(proxyPort: Int): OkHttpClient =
+        if (proxyPort <= 0) client
+        else tunnelClients.getOrPut(proxyPort) {
+            client.newBuilder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
+                .build()
+        }
+
     /** ISO 3166-1 alpha-2 → 🇩🇪 style emoji (regional indicators). */
     fun flagEmoji(code: String): String {
         val upper = code.trim().uppercase()
@@ -38,13 +51,19 @@ object GeoIp {
         }
     }
 
-    /** Country of [address] (IP literal or domain), or null when unknown. */
-    suspend fun lookup(address: String): GeoCountry? = withContext(Dispatchers.IO) {
+    /**
+     * Country of [address] (IP literal or domain), or null when unknown.
+     * With a local [proxyPort] (VPN connected) the lookup goes through the
+     * tunnel instead of a direct request.
+     */
+    suspend fun lookup(address: String, proxyPort: Int = 0): GeoCountry? = withContext(Dispatchers.IO) {
         val host = address.trim()
         if (host.isEmpty()) return@withContext null
         memo[host]?.let { return@withContext it }
-        val ip = resolveIp(host) ?: return@withContext null
-        val country = queryIpWhoIs(ip) ?: queryCountryIs(ip) ?: return@withContext null
+        // Through the tunnel the proxy resolves the domain, so no direct DNS.
+        val target = if (proxyPort > 0) host else resolveIp(host) ?: return@withContext null
+        val country = queryIpWhoIs(target, proxyPort) ?: queryCountryIs(target, proxyPort)
+            ?: return@withContext null
         memo[host] = country
         country
     }
@@ -57,12 +76,12 @@ object GeoIp {
         }.getOrNull()
     }
 
-    private fun queryIpWhoIs(ip: String): GeoCountry? = runCatching {
+    private fun queryIpWhoIs(ip: String, proxyPort: Int): GeoCountry? = runCatching {
         val request = Request.Builder()
             .url("https://ipwho.is/$ip?fields=success,country,country_code")
             .header("User-Agent", "ARAL-VPN")
             .build()
-        client.newCall(request).execute().use { response ->
+        clientFor(proxyPort).newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null
             val json = JSONObject(body)
@@ -73,12 +92,12 @@ object GeoIp {
         }
     }.getOrNull()
 
-    private fun queryCountryIs(ip: String): GeoCountry? = runCatching {
+    private fun queryCountryIs(ip: String, proxyPort: Int): GeoCountry? = runCatching {
         val request = Request.Builder()
             .url("https://api.country.is/$ip")
             .header("User-Agent", "ARAL-VPN")
             .build()
-        client.newCall(request).execute().use { response ->
+        clientFor(proxyPort).newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null
             val code = JSONObject(body).optString("country")

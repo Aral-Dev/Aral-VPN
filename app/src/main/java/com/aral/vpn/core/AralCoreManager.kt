@@ -125,14 +125,26 @@ object AralCoreManager {
     private fun userAssetPath(context: Context): String {
         val dir = java.io.File(context.filesDir, "xray-assets")
         if (!dir.exists()) dir.mkdirs()
-        // Copy geo databases from APK assets once (v2rayNG SettingsManager.initAssets).
+        // Keep geo databases in sync with the APK assets. A new app version can
+        // ship newer files, so copy when missing or different in size. Write to
+        // a temp file first and rename, so a crash never leaves a half file.
         listOf("geoip.dat", "geosite.dat").forEach { name ->
             val dst = java.io.File(dir, name)
-            if (!dst.exists() || dst.length() == 0L) {
-                runCatching {
-                    context.assets.open(name).use { input ->
-                        dst.outputStream().use { input.copyTo(it) }
-                    }
+            runCatching {
+                val assetSize = context.assets.openFd(name).use { it.length }
+                if (dst.exists() && dst.length() == assetSize && assetSize > 0L) return@forEach
+                val tmp = java.io.File(dir, "$name.tmp")
+                context.assets.open(name).use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
+                }
+                if (tmp.length() <= 0L) {
+                    tmp.delete()
+                    return@forEach
+                }
+                if (dst.exists()) dst.delete()
+                if (!tmp.renameTo(dst)) {
+                    tmp.copyTo(dst, overwrite = true)
+                    tmp.delete()
                 }
             }
         }
@@ -254,38 +266,28 @@ object AralCoreManager {
         } catch (t: Throwable) {
             return PING_FAIL.toLong()
         }
-        try {
-            // Three attempts with growing backoff: a node that is fine but had a
-            // cold handshake or a torn-down previous instance still gets a fair
-            // second chance instead of being reported as dead.
-            repeat(3) { attempt ->
-                val ms = try {
-                    val config = AralConfigManager.buildSpeedtestConfig(profile, settings, port)
-                    val nativeResult = try {
-                        nativeLock.lockInterruptibly()
-                        try {
-                            Libv2ray.measureOutboundDelay(config, url)
-                        } finally {
-                            nativeLock.unlock()
-                        }
-                    } catch (t: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw t
-                    } catch (t: Throwable) {
-                        appendLog("delay test error (${profile.name}): ${t.message}")
-                        -1L
-                    }
-                    nativeResult
-                } catch (t: Throwable) {
-                    appendLog("delay test error (${profile.name}): ${t.message}")
-                    -1L
+        // The native call already has its own 12 s timeout and two tries, so
+        // one call here is enough: extra retries only made a dead node take
+        // ~40 s per config. The native lock still serializes it with the core.
+        return try {
+            val config = AralConfigManager.buildSpeedtestConfig(profile, settings, port)
+            try {
+                nativeLock.lockInterruptibly()
+                try {
+                    Libv2ray.measureOutboundDelay(config, url)
+                } finally {
+                    nativeLock.unlock()
                 }
-                if (ms > 0) return ms
-                if (attempt < 2) runCatching { Thread.sleep(150L + attempt * 350L) }
+            } catch (t: InterruptedException) {
+                Thread.currentThread().interrupt()
+                PING_FAIL.toLong()
+            } catch (t: Throwable) {
+                appendLog("delay test error (${profile.name}): ${t.message}")
+                PING_FAIL.toLong()
             }
-            return PING_FAIL.toLong()
         } catch (t: Throwable) {
-            return PING_FAIL.toLong()
+            appendLog("delay test error (${profile.name}): ${t.message}")
+            PING_FAIL.toLong()
         } finally {
             runCatching { LocalPortPool.release(port) }
         }

@@ -75,8 +75,6 @@ class AralVpnService : VpnService() {
     // Daily traffic log: the core reports cumulative counters, so the service
     // keeps the last value and records only the difference every 15 seconds.
     private val store: SettingsStore by lazy { SettingsStore(applicationContext) }
-    private var lastCoreUp = 0L
-    private var lastCoreDown = 0L
     private var pendingUp = 0L
     private var pendingDown = 0L
     private var lastUsageFlush = 0L
@@ -224,8 +222,6 @@ class AralVpnService : VpnService() {
         totalUp = 0
         totalDown = 0
         profileName = profile.name
-        lastCoreUp = 0
-        lastCoreDown = 0
         pendingUp = 0
         pendingDown = 0
         lastUsageFlush = System.currentTimeMillis()
@@ -238,6 +234,20 @@ class AralVpnService : VpnService() {
         ticker = scope.launch {
             while (isActive) {
                 delay(1000)
+                // The core can stop on its own (native crash or kill). Without
+                // this check the UI would keep showing CONNECTED forever.
+                if (tun != null && !AralCoreManager.isRunning) {
+                    ticker = null
+                    scope.launch {
+                        serviceMutex.withLock {
+                            runCatching {
+                                broadcastError(getString(R.string.core_stopped))
+                                stopAllService()
+                            }
+                        }
+                    }
+                    break
+                }
                 runCatching { tick() }
             }
         }
@@ -246,11 +256,10 @@ class AralVpnService : VpnService() {
     /** v2rayNG notification speed update comes from the core's own counters. */
     private fun tick() {
         val (up, down) = AralCoreManager.queryTraffic()
-        // `up`/`down` are cumulative, while the notification needs a rate.
-        val deltaUp = if (up >= lastCoreUp) up - lastCoreUp else up
-        val deltaDown = if (down >= lastCoreDown) down - lastCoreDown else down
-        lastCoreUp = up
-        lastCoreDown = down
+        // The core's stats call returns AND resets the counters, so `up`/`down`
+        // are already the bytes moved since the previous tick (not cumulative).
+        val deltaUp = up
+        val deltaDown = down
         totalUp += deltaUp
         totalDown += deltaDown
         pendingUp += deltaUp

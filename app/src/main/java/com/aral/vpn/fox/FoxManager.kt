@@ -563,15 +563,16 @@ object FoxManager {
     @Volatile
     private var pingAgain = false
 
-    @Synchronized
     fun testLocations(): Boolean {
+        // NOT @Synchronized: the slow latency probe must never block
+        // prepareForConnect()/stop() on the object monitor. Only the ping flag
+        // is atomic; refresh() keeps its own short lock.
         // A manual tap while the automatic test is running is never ignored:
         // it schedules one fresh pass right after the current one.
-        if (_pinging.value) {
+        if (!_pinging.compareAndSet(false, true)) {
             pingAgain = true
             return true
         }
-        _pinging.value = true
         var failure: Throwable? = null
         try {
             do {

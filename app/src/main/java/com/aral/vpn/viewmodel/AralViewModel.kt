@@ -16,6 +16,7 @@ import com.aral.vpn.core.ProxyProfile
 import com.aral.vpn.core.SettingsStore
 import com.aral.vpn.core.SubSyncResult
 import com.aral.vpn.core.SubscriptionManager
+import com.aral.vpn.core.AralConfigManager
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.DailyUsage
 import com.aral.vpn.core.GeoIp
@@ -158,6 +159,19 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** Settings that only take effect on a new connection changed while connected. */
+    private val _needsReconnect = MutableStateFlow(false)
+    val needsReconnect: StateFlow<Boolean> = _needsReconnect.asStateFlow()
+    private var connectedWith: AppSettings? = null
+    private var pendingReconnect = false
+
+    private fun connectionKey(settings: AppSettings): String = listOf(
+        settings.socksPort.toString(), settings.testUrl, settings.remoteDns,
+        settings.bypassLan.toString(), settings.splitMode.toString(),
+        settings.splitApps.sorted().joinToString(","),
+        settings.iranBypass.toString(), settings.blockAds.toString()
+    ).joinToString("|")
+
     private val _fastestRunning = MutableStateFlow(false)
     val fastestRunning: StateFlow<Boolean> = _fastestRunning.asStateFlow()
 
@@ -191,6 +205,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             val state = runCatching { ConnState.valueOf(stateStr ?: "") }.getOrNull()
             when (state) {
                 ConnState.CONNECTED -> {
+                    if (_connState.value != ConnState.CONNECTED) {
+                        connectedWith = _settings.value
+                        _needsReconnect.value = false
+                    }
                     _connState.value = ConnState.CONNECTED
                     _timerSeconds.value = intent.getLongExtra(AralVpnService.EXTRA_SECONDS, 0)
                 }
@@ -201,8 +219,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     _upSpeed.value = 0
                     _downSpeed.value = 0
                     _speedHistory.value = emptyList()
+                    connectedWith = null
+                    _needsReconnect.value = false
                     // The service flushes the last bytes on disconnect.
                     refreshUsage()
+                    if (pendingReconnect) {
+                        pendingReconnect = false
+                        connect()
+                    }
                 }
                 null -> Unit
                 ConnState.STOPPING -> _connState.value = ConnState.STOPPING
@@ -232,6 +256,12 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             var firstEmission = true
             store.settings.collect { settings ->
                 _settings.value = settings
+                val base = connectedWith
+                _needsReconnect.value = _connState.value == ConnState.CONNECTED &&
+                    base != null && connectionKey(base) != connectionKey(settings)
+                if (settings.countryFlags && _profiles.value.isNotEmpty()) {
+                    resolveCountryFlags(_profiles.value)
+                }
                 if (firstEmission) {
                     firstEmission = false
                     // 2.1.0 introduced grouped subscriptions. Configs saved by
@@ -313,7 +343,15 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
      * Runs a few lookups at a time so a 200-config subscription does not flood
      * the phone or the geolocation API; failures are simply retried later.
      */
+    /** Local SOCKS port to use for our own requests, or 0 when not connected. */
+    private fun tunnelSocksPort(): Int {
+        if (_connState.value != ConnState.CONNECTED) return 0
+        return if (AralConfigManager.vpnSocksAuth != null) _settings.value.socksPort else 0
+    }
+
     private fun resolveCountryFlags(profiles: List<ProxyProfile>) {
+        // Flags are optional: no lookup runs until the user turns them on.
+        if (!_settings.value.countryFlags) return
         val cached = _countryCodes.value
         val missing = profiles
             .map { it.address }
@@ -330,7 +368,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     val found = coroutineScope {
                         batch.map { address ->
                             async(Dispatchers.IO) {
-                                runCatching { GeoIp.lookup(address) }.getOrNull()?.let { address to it }
+                                runCatching { GeoIp.lookup(address, tunnelSocksPort()) }.getOrNull()?.let { address to it }
                             }
                         }.awaitAll()
                     }.mapNotNull { pair -> pair?.let { (address, country) -> address to country.code } }
@@ -407,16 +445,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             _syncingSubs.value = true
             try {
                 val subs = _settings.value.customSubs
-                val previous = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
-                val existing = previous.filterNot { it.groupName.isBlank() }.toMutableList()
+                val fetchedGroups = HashMap<String, List<ProxyProfile>>()
                 val updated = mutableListOf<UserSubscription>()
                 var errors = 0
                 var fetched = 0
                 for (sub in subs) {
-                    val result = SubscriptionManager.fetch(sub.name, sub.url)
+                    val result = fetchSub(sub.name, sub.url)
                     if (result.error == null && result.profiles.isNotEmpty()) {
-                        existing.removeAll { it.groupName == sub.name }
-                        existing += result.profiles
+                        fetchedGroups[sub.name] = result.profiles
                         fetched += result.profiles.size
                         updated += withUsage(sub, result)
                     } else {
@@ -424,20 +460,26 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                         updated += sub
                     }
                 }
-                // Keep legacy ungrouped configs when at least one subscription failed,
-                // so a network error never silently deletes the user's servers.
-                if (errors > 0) {
-                    existing += previous.filter { it.groupName.isBlank() }
-                }
-                // Drop configs of subscriptions that were deleted while the sync ran,
-                // but never the built-in public list (it is not a user subscription).
                 val names = subs.map { it.name }.toSet()
-                store.saveProfiles(
-                    SettingsStore.KEY_SUB_PROFILES,
-                    existing.filter {
+                // One atomic read-modify-write: a concurrent public-list sync or
+                // manual add can no longer be overwritten by this sync.
+                store.updateProfiles(SettingsStore.KEY_SUB_PROFILES) { current ->
+                    val next = current.toMutableList()
+                    fetchedGroups.forEach { (name, profiles) ->
+                        next.removeAll { it.groupName == name }
+                        next += profiles
+                    }
+                    // Keep legacy ungrouped configs when at least one subscription
+                    // failed, so a network error never silently deletes servers.
+                    if (errors > 0) {
+                        next += current.filter { it.groupName.isBlank() }
+                    }
+                    // Drop configs of subscriptions deleted while the sync ran,
+                    // but never the built-in public list.
+                    next.filter {
                         it.groupName in names || SubscriptionManager.isPublicGroup(it.groupName)
                     }
-                )
+                }
                 store.saveSubs(updated)
                 refreshProfiles()
                 postMessage(appContext.getString(R.string.subs_sync_done, fetched, errors))
@@ -449,6 +491,17 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fetches one subscription; while connected the request uses the tunnel. */
+    private suspend fun fetchSub(name: String, url: String): SubSyncResult {
+        val auth = AralConfigManager.vpnSocksAuth
+        return SubscriptionManager.fetch(
+            name, url,
+            proxyPort = tunnelSocksPort(),
+            proxyUser = auth?.user.orEmpty(),
+            proxyPass = auth?.pass.orEmpty()
+        )
+    }
+
     /** Refreshes one subscription in place, keeping every other group intact. */
     fun syncSubscription(name: String) {
         if (_syncingSubName.value != null || _syncingSubs.value) return
@@ -456,16 +509,14 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _syncingSubName.value = name
             try {
-                val result = SubscriptionManager.fetch(sub.name, sub.url)
+                val result = fetchSub(sub.name, sub.url)
                 if (result.error == null && result.profiles.isNotEmpty()) {
-                    val kept = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
-                        .filterNot { it.groupName == name }
-                    store.saveProfiles(SettingsStore.KEY_SUB_PROFILES, kept + result.profiles)
-                    store.saveSubs(
-                        _settings.value.customSubs.map {
-                            if (it.name == name) withUsage(it, result) else it
-                        }
-                    )
+                    store.updateProfiles(SettingsStore.KEY_SUB_PROFILES) { current ->
+                        current.filterNot { it.groupName == name } + result.profiles
+                    }
+                    store.updateSubs { current ->
+                        current.map { if (it.name == name) withUsage(it, result) else it }
+                    }
                     refreshProfiles()
                     postMessage(appContext.getString(R.string.sync_sub_done, result.profiles.size, name))
                 } else {
@@ -491,14 +542,15 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         _syncingPublic.value = true
         viewModelScope.launch {
             try {
-                val result = SubscriptionManager.fetch(
+                val result = fetchSub(
                     SubscriptionManager.PUBLIC_SUB_NAME,
                     SubscriptionManager.PUBLIC_SUB_URL
                 )
                 if (result.error == null && result.profiles.isNotEmpty()) {
-                    val kept = store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
-                        .filterNot { SubscriptionManager.isPublicGroup(it.groupName) }
-                    store.saveProfiles(SettingsStore.KEY_SUB_PROFILES, kept + result.profiles)
+                    store.updateProfiles(SettingsStore.KEY_SUB_PROFILES) { current ->
+                        current.filterNot { SubscriptionManager.isPublicGroup(it.groupName) } +
+                            result.profiles
+                    }
                     refreshProfiles()
                     if (!silent) postMessage(
                         appContext.getString(
@@ -530,21 +582,20 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val subs = _settings.value.customSubs
-                .filterNot { it.name == trimmedName } + UserSubscription(trimmedName, trimmedUrl)
-            store.saveSubs(subs)
+            store.updateSubs { current ->
+                current.filterNot { it.name == trimmedName } +
+                    UserSubscription(trimmedName, trimmedUrl)
+            }
             postMessage(appContext.getString(R.string.saved))
         }
     }
 
     fun deleteSubscription(name: String) {
         viewModelScope.launch {
-            store.saveSubs(_settings.value.customSubs.filterNot { it.name == name })
-            store.saveProfiles(
-                SettingsStore.KEY_SUB_PROFILES,
-                store.readProfiles(SettingsStore.KEY_SUB_PROFILES)
-                    .filterNot { it.groupName == name }
-            )
+            store.updateSubs { current -> current.filterNot { it.name == name } }
+            store.updateProfiles(SettingsStore.KEY_SUB_PROFILES) { current ->
+                current.filterNot { it.groupName == name }
+            }
             if (_selectedProfile.value?.groupName == name) {
                 _selectedId.value = null
                 store.saveSelectedId(null)
@@ -567,17 +618,17 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val subs = _settings.value.customSubs.map {
-                if (it.name == oldName) it.copy(name = trimmedName, url = trimmedUrl) else it
+            store.updateSubs { current ->
+                current.map {
+                    if (it.name == oldName) it.copy(name = trimmedName, url = trimmedUrl) else it
+                }
             }
-            store.saveSubs(subs)
             if (trimmedName != oldName) {
-                store.saveProfiles(
-                    SettingsStore.KEY_SUB_PROFILES,
-                    store.readProfiles(SettingsStore.KEY_SUB_PROFILES).map {
+                store.updateProfiles(SettingsStore.KEY_SUB_PROFILES) { current ->
+                    current.map {
                         if (it.groupName == oldName) it.copy(groupName = trimmedName) else it
                     }
-                )
+                }
             }
             refreshProfiles()
             postMessage(appContext.getString(R.string.saved))
@@ -610,22 +661,22 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePinSubscription(name: String) {
         viewModelScope.launch {
-            store.saveSubs(
-                _settings.value.customSubs.map {
-                    if (it.name == name) it.copy(pinned = !it.pinned) else it
-                }
-            )
+            store.updateSubs { current ->
+                current.map { if (it.name == name) it.copy(pinned = !it.pinned) else it }
+            }
         }
     }
 
     /** Adds a manually built config (the form in the Add sheet). */
     fun addManualProfile(profile: ProxyProfile) {
         viewModelScope.launch {
-            val existing = store.readProfiles(SettingsStore.KEY_MANUAL_PROFILES).toMutableList()
             val stable = profile.copy(id = ConfigParser.stableId(profile))
-            existing.removeAll { it.id == stable.id || (stable.rawLink != null && it.rawLink == stable.rawLink) }
-            existing.add(stable)
-            store.saveProfiles(SettingsStore.KEY_MANUAL_PROFILES, existing)
+            store.updateProfiles(SettingsStore.KEY_MANUAL_PROFILES) { current ->
+                current.filterNot {
+                    it.id == stable.id ||
+                        (stable.rawLink != null && it.rawLink == stable.rawLink)
+                } + stable
+            }
             refreshProfiles()
             postMessage(appContext.getString(R.string.saved))
         }
@@ -635,23 +686,28 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addManualLinks(text: String) {
         viewModelScope.launch {
-            val existing = store.readProfiles(SettingsStore.KEY_MANUAL_PROFILES)
-                .toMutableList()
-            var added = 0
+            val parsedLines = mutableListOf<ProxyProfile>()
             var failed = 0
             text.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
                 val parsed = ConfigParser.parseShareLink(line, "manual")
                 if (parsed == null) {
                     if (!line.startsWith("#")) failed++
                 } else {
-                    existing.removeAll { it.rawLink == line }
-                    existing.add(parsed)
-                    added++
+                    parsedLines += parsed.copy(rawLink = line)
                 }
             }
-            store.saveProfiles(SettingsStore.KEY_MANUAL_PROFILES, existing)
+            if (parsedLines.isNotEmpty()) {
+                store.updateProfiles(SettingsStore.KEY_MANUAL_PROFILES) { current ->
+                    val next = current.toMutableList()
+                    parsedLines.forEach { parsed ->
+                        next.removeAll { it.id == parsed.id || it.rawLink == parsed.rawLink }
+                        next += parsed
+                    }
+                    next
+                }
+            }
             refreshProfiles()
-            postMessage(appContext.getString(R.string.manual_import_done, added, failed))
+            postMessage(appContext.getString(R.string.manual_import_done, parsedLines.size, failed))
         }
     }
 
@@ -663,7 +719,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 SettingsStore.KEY_SUB_PROFILES
             }
-            store.saveProfiles(key, store.readProfiles(key).filterNot { it.id == id })
+            store.updateProfiles(key) { current -> current.filterNot { it.id == id } }
             if (_selectedId.value == id) {
                 _selectedId.value = null
                 store.saveSelectedId(null)
@@ -925,9 +981,41 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveConnectionSettings(socksPort: Int, testUrl: String, remoteDns: String) {
         viewModelScope.launch {
-            store.saveConnectionSettings(socksPort, testUrl, remoteDns)
+            if (socksPort !in 1024..65535) {
+                postMessage(appContext.getString(R.string.invalid_port))
+                return@launch
+            }
+            val dns = remoteDns.trim()
+            if (!isValidIpLiteral(dns)) {
+                postMessage(appContext.getString(R.string.invalid_dns))
+                return@launch
+            }
+            val url = testUrl.trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                postMessage(appContext.getString(R.string.invalid_test_url))
+                return@launch
+            }
+            store.saveConnectionSettings(socksPort, url, dns)
             postMessage(appContext.getString(R.string.saved))
         }
+    }
+
+    /** True only for an IPv4/IPv6 literal; hostnames must not trigger a DNS query. */
+    private fun isValidIpLiteral(value: String): Boolean {
+        val v = value.trim()
+        if (v.isEmpty()) return false
+        val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(v)
+        if (ipv4 != null) return ipv4.groupValues.drop(1).all { it.toInt() in 0..255 }
+        if (!v.contains(':')) return false
+        if (!Regex("^[0-9a-fA-F:]+$").matches(v)) return false
+        return runCatching { java.net.InetAddress.getByName(v) }.isSuccess
+    }
+
+    /** User asked to reconnect after changing settings while connected. */
+    fun reconnect() {
+        if (_connState.value != ConnState.CONNECTED && _connState.value != ConnState.CONNECTING) return
+        pendingReconnect = true
+        disconnect()
     }
 
     fun setAutoConnect(value: Boolean) {
@@ -952,6 +1040,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBlockAds(value: Boolean) {
         viewModelScope.launch { store.setBlockAds(value) }
+    }
+
+    fun setCountryFlags(value: Boolean) {
+        viewModelScope.launch { store.setCountryFlags(value) }
     }
 
     fun toggleTheme() {

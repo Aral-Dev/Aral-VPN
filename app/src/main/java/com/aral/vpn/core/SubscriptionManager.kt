@@ -2,8 +2,11 @@ package com.aral.vpn.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 data class UserSubscription(
@@ -53,7 +56,31 @@ object SubscriptionManager {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetch(name: String, url: String, source: String = "sub"): SubSyncResult =
+    /**
+     * Client for a subscription fetch. When [proxyPort] is a local SOCKS port
+     * (VPN is connected), the fetch rides the tunnel instead of going direct.
+     */
+    private fun clientFor(proxyPort: Int, proxyUser: String, proxyPass: String): OkHttpClient {
+        if (proxyPort <= 0) return client
+        return client.newBuilder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
+            .proxyAuthenticator { _, response ->
+                if (response.request.header("Proxy-Authorization") != null) null
+                else response.request.newBuilder()
+                    .header("Proxy-Authorization", Credentials.basic(proxyUser, proxyPass))
+                    .build()
+            }
+            .build()
+    }
+
+    suspend fun fetch(
+        name: String,
+        url: String,
+        source: String = "sub",
+        proxyPort: Int = 0,
+        proxyUser: String = "",
+        proxyPass: String = ""
+    ): SubSyncResult =
         withContext(Dispatchers.IO) {
             val sub = UserSubscription(name, url, System.currentTimeMillis())
             if (url.isBlank() || !url.startsWith("http")) {
@@ -64,7 +91,7 @@ object SubscriptionManager {
                     .url(url.trim())
                     .header("User-Agent", "v2rayNG/1.8.23")
                     .build()
-                client.newCall(request).execute().use { response ->
+                clientFor(proxyPort, proxyUser, proxyPass).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         return@withContext SubSyncResult(
                             sub, emptyList(), "خطای سرور: HTTP ${response.code}"

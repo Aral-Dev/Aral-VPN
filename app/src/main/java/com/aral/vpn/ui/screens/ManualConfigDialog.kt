@@ -41,20 +41,28 @@ fun ManualConfigDialog(
     var address by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("443") }
     var credential by remember { mutableStateOf("") }
+    var socksPassword by remember { mutableStateOf("") }
     var security by remember { mutableStateOf("") }
     var network by remember { mutableStateOf("tcp") }
     var tls by remember { mutableStateOf("none") }
     var sni by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var path by remember { mutableStateOf("") }
+    var flow by remember { mutableStateOf("") }
+    var fingerprint by remember { mutableStateOf("") }
+    var pbk by remember { mutableStateOf("") }
+    var sid by remember { mutableStateOf("") }
+    var spiderX by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     val protocols = listOf("vless", "vmess", "trojan", "ss", "socks", "http")
-    val networks = listOf("tcp", "ws", "grpc", "httpupgrade", "h2")
-    val tlsModes = listOf("none", "tls")
+    val networks = listOf("tcp", "ws", "grpc", "httpupgrade", "h2", "xhttp")
+    val tlsModes = listOf("none", "tls", "reality")
+    val isSocksHttp = protocol == "socks" || protocol == "http"
     val credentialLabel = when (protocol) {
         "vless", "vmess" -> "UUID"
         "trojan", "ss" -> "رمز / Password"
+        "socks", "http" -> stringResource(R.string.config_username)
         else -> "نام کاربری / رمز"
     }
     val invalidAddressPort = stringResource(R.string.invalid_address_port)
@@ -104,6 +112,15 @@ fun ManualConfigDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (isSocksHttp) {
+                    OutlinedTextField(
+                        value = socksPassword,
+                        onValueChange = { socksPassword = it },
+                        label = { Text(stringResource(R.string.config_password)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 OutlinedTextField(
                     value = security,
                     onValueChange = { security = it },
@@ -144,6 +161,45 @@ fun ManualConfigDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (protocol == "vless" || protocol == "trojan") {
+                    OutlinedTextField(
+                        value = flow,
+                        onValueChange = { flow = it },
+                        label = { Text(stringResource(R.string.config_flow)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = fingerprint,
+                    onValueChange = { fingerprint = it },
+                    label = { Text(stringResource(R.string.config_fingerprint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (tls == "reality") {
+                    OutlinedTextField(
+                        value = pbk,
+                        onValueChange = { pbk = it },
+                        label = { Text(stringResource(R.string.config_pbk)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = sid,
+                        onValueChange = { sid = it },
+                        label = { Text(stringResource(R.string.config_sid)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = spiderX,
+                        onValueChange = { spiderX = it },
+                        label = { Text(stringResource(R.string.config_spx)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 error?.let {
                     Text(
                         text = it,
@@ -171,9 +227,11 @@ fun ManualConfigDialog(
                             uuid = if (protocol in listOf("vless", "vmess", "socks", "http")) {
                                 credential.trim()
                             } else "",
-                            password = if (protocol in listOf("trojan", "ss", "socks", "http")) {
-                                credential.trim()
-                            } else "",
+                            password = when (protocol) {
+                                "socks", "http" -> socksPassword.trim()
+                                "trojan", "ss" -> credential.trim()
+                                else -> ""
+                            },
                             security = security.trim().ifEmpty {
                                 when (protocol) {
                                     "vmess" -> "auto"
@@ -187,6 +245,11 @@ fun ManualConfigDialog(
                             sni = sni.trim(),
                             host = host.trim(),
                             path = path.trim(),
+                            flow = if (protocol == "vless" || protocol == "trojan") flow.trim() else "",
+                            fingerprint = fingerprint.trim(),
+                            pbk = if (tls == "reality") pbk.trim() else "",
+                            sid = if (tls == "reality") sid.trim() else "",
+                            spiderX = if (tls == "reality") spiderX.trim() else "",
                             source = "manual",
                             groupName = ""
                         )

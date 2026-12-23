@@ -21,6 +21,11 @@
     <string name="ping_all">Ping all</string>
     <string name="ping">Ping</string>
     <string name="ping_unsupported">Not supported</string>
+    <string name="core_stopped">The VPN core stopped; the connection was closed</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="invalid_port">Port must be between 1024 and 65535</string>
+    <string name="invalid_dns">Invalid DNS address; enter an IP such as 1.1.1.1</string>
+    <string name="invalid_test_url">Test URL must start with http:// or https://</string>
     <string name="empty_configs">No configs yet.\nUse the + button to add a subscription or a config.</string>
     <string name="servers_count">%1$d configs</string>
     <string name="best_ping">Best ping</string>
@@ -131,6 +136,13 @@
     <string name="config_sni">SNI</string>
     <string name="config_host">Host</string>
     <string name="config_path">Path</string>
+    <string name="config_username">Username</string>
+    <string name="config_password">Password</string>
+    <string name="config_flow">Flow</string>
+    <string name="config_fingerprint">Fingerprint</string>
+    <string name="config_pbk">Public Key (pbk)</string>
+    <string name="config_sid">Short ID (sid)</string>
+    <string name="config_spx">Spider X (spx)</string>
     <string name="invalid_address_port">Invalid address or port</string>
 
     <!-- Service notification -->
@@ -343,6 +355,7 @@
     <string name="method_aral_sub">My own servers and subscriptions</string>
     <string name="dns_presets">Quick DNS</string>
     <string name="iran_bypass">Bypass VPN for Iranian apps</string>
+    <string name="country_flags">Show server country flags</string>
     <string name="iran_bypass_hint">Only listed Iranian apps and packages ending in .ir skip the VPN.</string>
     <string name="block_ads">Block ads</string>
     <string name="fox_usage_rate">Used</string>

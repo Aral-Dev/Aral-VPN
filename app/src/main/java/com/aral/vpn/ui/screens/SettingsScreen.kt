@@ -224,6 +224,11 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ToggleRow(
+                    label = stringResource(R.string.country_flags),
+                    checked = settings.countryFlags,
+                    onChange = { viewModel.setCountryFlags(it) }
+                )
+                ToggleRow(
                     label = stringResource(R.string.auto_sync_subs),
                     checked = settings.autoSyncSubs,
                     onChange = { viewModel.setAutoSyncSubs(it) }

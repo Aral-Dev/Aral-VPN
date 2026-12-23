@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -108,6 +109,7 @@ fun HomeScreen(
     val speedHistory by viewModel.speedHistory.collectAsState()
     val fastestRunning by viewModel.fastestRunning.collectAsState()
     val countryCodes by viewModel.countryCodes.collectAsState()
+    val needsReconnect by viewModel.needsReconnect.collectAsState()
 
     // VPN permission flow
     val vpnLauncher = rememberLauncherForActivityResult(
@@ -230,6 +232,18 @@ fun HomeScreen(
                     ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
                 }
                 StatusChip(connState)
+                if (needsReconnect) {
+                    Spacer(Modifier.height(6.dp))
+                    FilledTonalButton(onClick = { viewModel.reconnect() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.reconnect))
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
             }
         }
