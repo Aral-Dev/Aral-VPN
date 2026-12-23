@@ -40,28 +40,50 @@ import com.aral.vpn.core.formatSize
 import com.aral.vpn.ui.components.rememberQrBitmap
 
 @Composable
-fun AddSubscriptionDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {
+fun AddSubscriptionDialog(
+    existingNames: Set<String> = emptySet(),
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val invalid = stringResource(R.string.sub_invalid)
+    val exists = stringResource(R.string.sub_name_exists)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.add_sub)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = name, onValueChange = { name = it },
+                    value = name, onValueChange = { name = it; error = null },
                     label = { Text(stringResource(R.string.sub_name)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = url, onValueChange = { url = it },
+                    value = url, onValueChange = { url = it; error = null },
                     label = { Text(stringResource(R.string.sub_url)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
+                error?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, url) }) {
+            TextButton(onClick = {
+                val trimmedName = name.trim()
+                val trimmedUrl = url.trim()
+                when {
+                    trimmedName.isEmpty() || !trimmedUrl.startsWith("http") -> error = invalid
+                    trimmedName in existingNames -> error = exists
+                    else -> onConfirm(trimmedName, trimmedUrl)
+                }
+            }) {
                 Text(stringResource(R.string.add))
             }
         },
@@ -74,30 +96,49 @@ fun AddSubscriptionDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> 
 @Composable
 fun EditSubscriptionDialog(
     subscription: UserSubscription,
+    existingNames: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit
 ) {
     var name by remember(subscription.name) { mutableStateOf(subscription.name) }
     var url by remember(subscription.url) { mutableStateOf(subscription.url) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val invalid = stringResource(R.string.sub_invalid)
+    val exists = stringResource(R.string.sub_name_exists)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.edit_sub)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = name, onValueChange = { name = it },
+                    value = name, onValueChange = { name = it; error = null },
                     label = { Text(stringResource(R.string.sub_name)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = url, onValueChange = { url = it },
+                    value = url, onValueChange = { url = it; error = null },
                     label = { Text(stringResource(R.string.sub_url)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
+                error?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, url) }) {
+            TextButton(onClick = {
+                val trimmedName = name.trim()
+                val trimmedUrl = url.trim()
+                when {
+                    trimmedName.isEmpty() || !trimmedUrl.startsWith("http") -> error = invalid
+                    trimmedName != subscription.name && trimmedName in existingNames -> error = exists
+                    else -> onConfirm(trimmedName, trimmedUrl)
+                }
+            }) {
                 Text(stringResource(R.string.save))
             }
         },

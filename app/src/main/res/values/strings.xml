@@ -22,6 +22,11 @@
     <string name="ping">پینگ</string>
     <string name="ping_unsupported">پشتیبانی نمی‌شود</string>
     <string name="core_stopped">هستهٔ VPN متوقف شد؛ اتصال قطع شد</string>
+    <string name="undo">بازگردانی</string>
+    <string name="copy">کپی</string>
+    <string name="close">بستن</string>
+    <string name="search">جستجو</string>
+    <string name="usage_bar_value">%1$s • دانلود %2$s • آپلود %3$s</string>
     <string name="reconnect">اتصال مجدد</string>
     <string name="invalid_port">پورت باید بین 1024 تا 65535 باشد</string>
     <string name="invalid_dns">آدرس DNS نامعتبر است؛ یک IP مثل 1.1.1.1 وارد کنید</string>

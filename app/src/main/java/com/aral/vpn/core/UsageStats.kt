@@ -65,6 +65,7 @@ object UsageStats {
         today: LocalDate = LocalDate.now()
     ): List<UsageBucket> {
         val byDate = days.associateBy { it.date }
+        val fa = Locale.getDefault().language == "fa"
         return when (range) {
             UsageRange.DAY -> {
                 val fmt = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
@@ -72,7 +73,8 @@ object UsageStats {
                     val date = today.minusDays(back.toLong())
                     val d = byDate[date]
                     UsageBucket(
-                        label = date.format(fmt),
+                        label = if (fa) FA_SHORT_WEEKDAYS[date.dayOfWeek.value - 1]
+                        else date.format(fmt),
                         up = d?.up ?: 0L,
                         down = d?.down ?: 0L
                     )
@@ -85,8 +87,9 @@ object UsageStats {
                 (5 downTo 0).map { back ->
                     val start = thisWeek.minusWeeks(back.toLong())
                     val end = start.plusDays(6)
+                    val (jm, jd) = if (fa) jalaliMonthDay(start) else 0 to 0
                     UsageBucket(
-                        label = start.format(fmt),
+                        label = if (fa) "$jd ${FA_MONTHS[jm - 1]}" else start.format(fmt),
                         up = sumUp(days, start, end),
                         down = sumDown(days, start, end)
                     )
@@ -99,13 +102,38 @@ object UsageStats {
                 (5 downTo 0).map { back ->
                     val start = thisMonth.minusMonths(back.toLong())
                     val end = start.plusMonths(1).minusDays(1)
+                    val (jm, _) = if (fa) jalaliMonthDay(start) else 0 to 0
                     UsageBucket(
-                        label = start.format(fmt),
+                        label = if (fa) FA_MONTHS[jm - 1] else start.format(fmt),
                         up = sumUp(days, start, end),
                         down = sumDown(days, start, end)
                     )
                 }
             }
+        }
+    }
+
+    private val FA_SHORT_WEEKDAYS = listOf("دوش", "سه‌ش", "چها", "پنج", "جمع", "شنب", "یکش")
+    private val FA_MONTHS = listOf(
+        "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+    )
+
+    /** Gregorian date → Jalali (month, day). */
+    private fun jalaliMonthDay(date: LocalDate): Pair<Int, Int> {
+        val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+        val gy = date.year
+        val gm = date.monthValue
+        val gd = date.dayOfMonth
+        val gy2 = if (gm > 2) gy + 1 else gy
+        var days = 355666 + 365 * gy + (gy2 + 3) / 4 - (gy2 + 99) / 100 +
+            (gy2 + 399) / 400 + gd + gdm[gm - 1]
+        days -= 12053 * (days / 12053)
+        if (days > 365) days = (days - 1) % 365 else days = days
+        return if (days < 186) {
+            (1 + days / 31) to (1 + days % 31)
+        } else {
+            (7 + (days - 186) / 30) to (1 + (days - 186) % 30)
         }
     }
 }

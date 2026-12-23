@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,20 +43,25 @@ class GlobeState internal constructor() {
     internal var pitch by mutableFloatStateOf(0.18f)
     internal var velocity by mutableFloatStateOf(0f)
     internal var dragging by mutableStateOf(false)
+    /** Last drag or fling time; the slow spin stops after a while without use. */
+    internal var lastTouchNanos by mutableLongStateOf(0L)
 
     internal fun beginDrag() {
         dragging = true
         velocity = 0f
+        lastTouchNanos = System.nanoTime()
     }
 
     internal fun dragBy(dxPx: Float, dyPx: Float, radiusPx: Float) {
         if (radiusPx <= 0f) return
         yaw = wrapAngle(yaw + dxPx / radiusPx)
         pitch = (pitch + dyPx / radiusPx * 0.62f).coerceIn(MIN_PITCH, MAX_PITCH)
+        lastTouchNanos = System.nanoTime()
     }
 
     internal fun endDrag(velocityXPxPerSec: Float, radiusPx: Float) {
         dragging = false
+        lastTouchNanos = System.nanoTime()
         velocity = if (radiusPx > 0f) {
             (velocityXPxPerSec / radiusPx * 0.70f).coerceIn(-2.2f, 2.2f)
         } else 0f
@@ -93,14 +99,19 @@ fun HomeGlobe(
     val fillPath = remember { Path() }
 
     LaunchedEffect(state) {
+        if (state.lastTouchNanos == 0L) state.lastTouchNanos = System.nanoTime()
         var last = 0L
+        // Stop the ambient spin after 20 s without a drag; a new drag wakes it.
+        val idleLimitNanos = 20_000_000_000L
         while (true) {
             withFrameNanos { now ->
                 if (last != 0L) {
                     // Clamp long pauses (screen off, app in background) so the
                     // globe never jumps after the UI resumes.
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    if (!state.dragging) {
+                    val active = state.dragging || state.velocity != 0f ||
+                        now - state.lastTouchNanos < idleLimitNanos
+                    if (!state.dragging && active) {
                         state.yaw = wrapAngle(state.yaw + (AUTO_SPIN + state.velocity) * dt)
                         state.velocity *= exp(-1.7f * dt)
                         if (abs(state.velocity) < 0.0015f) state.velocity = 0f

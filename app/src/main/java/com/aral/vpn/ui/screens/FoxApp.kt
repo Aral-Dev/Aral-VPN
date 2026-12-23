@@ -201,7 +201,15 @@ fun FoxAppScreen(viewModel: AralViewModel, onSelectMethod: (AppMethod) -> Unit =
     var showLogin by remember { mutableStateOf(false) }
     var loginAccountId by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(onBack = onExit)
+    // Back closes the FOX login first; only a second back leaves FOX.
+    BackHandler {
+        if (showLogin) {
+            showLogin = false
+            loginAccountId = null
+        } else {
+            onExit()
+        }
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { FoxManager.ensureStarted(context) }

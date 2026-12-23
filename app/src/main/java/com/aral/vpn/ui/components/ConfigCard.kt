@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +50,14 @@ import com.aral.vpn.ui.theme.PingGreen
 import com.aral.vpn.ui.theme.PingRed
 import com.aral.vpn.ui.theme.PingYellow
 
+/** Ping green/yellow/red with enough contrast for the current theme. */
+@Composable
+private fun pingPalette(): Triple<Color, Color, Color> {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) Triple(PingGreen, PingYellow, PingRed)
+    else Triple(Color(0xFF1B7F3B), Color(0xFF8A5A00), Color(0xFFB3261E))
+}
+
 /** Localized ping text; unsupported protocols show a clear label, not a number. */
 @Composable
 fun pingText(ping: Int?): String =
@@ -57,13 +67,14 @@ fun pingText(ping: Int?): String =
 /** Animated colored ping dot: green <150ms, yellow <400ms, red otherwise. */
 @Composable
 fun PingDot(ping: Int?, modifier: Modifier = Modifier) {
+    val (green, yellow, red) = pingPalette()
     val color = when {
         ping == null || ping == AralCoreManager.PING_FAIL ||
             ping == AralCoreManager.PING_UNSUPPORTED -> PingGray
-        ping == AralCoreManager.PING_TESTING -> PingYellow
-        ping < 150 -> PingGreen
-        ping < 400 -> PingYellow
-        else -> PingRed
+        ping == AralCoreManager.PING_TESTING -> yellow
+        ping < 150 -> green
+        ping < 400 -> yellow
+        else -> red
     }
     if (ping == AralCoreManager.PING_TESTING) {
         val transition = rememberInfiniteTransition(label = "pingPulse")
@@ -152,13 +163,14 @@ fun ConfigCard(
                 )
             }
             Spacer(Modifier.width(6.dp))
+            val (pingGreen, pingYellow, pingRed) = pingPalette()
             val pingTint = when {
                 ping == null || ping == AralCoreManager.PING_UNSUPPORTED -> scheme.onSurfaceVariant
-                ping == AralCoreManager.PING_FAIL -> PingRed
-                ping == AralCoreManager.PING_TESTING -> PingYellow
-                ping < 150 -> PingGreen
-                ping < 400 -> PingYellow
-                else -> PingRed
+                ping == AralCoreManager.PING_FAIL -> pingRed
+                ping == AralCoreManager.PING_TESTING -> pingYellow
+                ping < 150 -> pingGreen
+                ping < 400 -> pingYellow
+                else -> pingRed
             }
             val pingBg = if (ping == null || ping == AralCoreManager.PING_UNSUPPORTED)
                 scheme.surfaceVariant.copy(alpha = 0.6f)
@@ -170,6 +182,8 @@ fun ConfigCard(
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
                     .clip(RoundedCornerShape(10.dp))
                     .background(pingBg)
                     .clickable(onClick = onPing)
@@ -180,14 +194,14 @@ fun ConfigCard(
                 Icon(
                     Icons.Filled.CheckCircle,
                     contentDescription = null,
-                    tint = PingGreen,
+                    tint = pingGreen,
                     modifier = Modifier.size(19.dp)
                 )
             }
             if (onShare != null) {
                 IconButton(
                     onClick = onShare,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Share,
@@ -200,7 +214,7 @@ fun ConfigCard(
             if (onDelete != null) {
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Delete,

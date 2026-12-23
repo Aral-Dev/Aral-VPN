@@ -40,6 +40,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,9 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -78,7 +81,7 @@ import com.aral.vpn.viewmodel.AralViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val RELEASE_URL = "https://github.com/Aral-Dev/Aral-VPN/releases/latest"
+private const val RELEASE_URL = "https://github.com/Aral-Dev/Aral-VPN/tree/main"
 private const val GITHUB_URL = "https://github.com/Aral-Dev"
 private const val WEBSITE_URL = "https://aral.kdns.fr"
 private const val TELEGRAM_URL = "https://t.me/AralDev"
@@ -99,6 +102,7 @@ fun SettingsScreen(
     onSelectMethod: (AppMethod) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val settings by viewModel.settings.collectAsState()
     val sitePings by viewModel.sitePings.collectAsState()
     val sitePingRunning by viewModel.sitePingRunning.collectAsState()
@@ -407,8 +411,16 @@ fun SettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showLogDialog = false }) {
-                    Text(stringResource(R.string.cancel))
+                Row {
+                    TextButton(onClick = {
+                        val logs = AralCoreManager.logSnapshot().takeLast(60).joinToString("\n")
+                        clipboard.setText(AnnotatedString(logs))
+                    }) {
+                        Text(stringResource(R.string.copy))
+                    }
+                    TextButton(onClick = { showLogDialog = false }) {
+                        Text(stringResource(R.string.close))
+                    }
                 }
             }
         )
@@ -584,9 +596,12 @@ private fun SplitTunnelDialog(
     var newMode by remember { mutableStateOf(mode) }
     var apps by remember { mutableStateOf(selected) }
     var installed by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         installed = withContext(Dispatchers.IO) { loadInstalledApps(context) }
+        loading = false
     }
 
     AlertDialog(
@@ -623,7 +638,24 @@ private fun SplitTunnelDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 if (newMode != 0) {
-                    if (installed.isEmpty()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text(stringResource(R.string.search)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val filtered = installed.filter { (pkg, label) ->
+                        query.isBlank() ||
+                            pkg.contains(query.trim(), ignoreCase = true) ||
+                            label.contains(query.trim(), ignoreCase = true)
+                    }
+                    if (loading) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+                        }
+                    } else if (filtered.isEmpty()) {
                         Text(
                             stringResource(R.string.no_apps),
                             style = MaterialTheme.typography.bodySmall,
@@ -631,7 +663,7 @@ private fun SplitTunnelDialog(
                         )
                     } else {
                         LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                            items(installed, key = { it.first }) { (pkg, label) ->
+                            items(filtered, key = { it.first }) { (pkg, label) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

@@ -63,6 +63,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,8 +133,10 @@ fun ConfigsScreen(
     var qrSub by remember { mutableStateOf<UserSubscription?>(null) }
     var deleteSub by remember { mutableStateOf<UserSubscription?>(null) }
     var pendingDownload by remember { mutableStateOf<String?>(null) }
-    // Every visit starts fully collapsed; the user opens the group they want.
-    var expandedGroups by remember { mutableStateOf(emptySet<String>()) }
+    // Open groups survive tab switches and rotation.
+    var expandedGroups by rememberSaveable(
+        stateSaver = listSaver(save = { it.toList() }, restore = { it.toSet() })
+    ) { mutableStateOf(emptySet<String>()) }
 
     val downloadLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -417,7 +421,9 @@ fun ConfigsScreen(
                     groups.forEach { group ->
                         val expanded = group.id in expandedGroups
                         val sortByPing = group.groupKey in sortedGroups
-                        val shown = if (sortByPing) {
+                        val testingThisGroup = pingingAll || pingingSubName != null
+                        // Sort only after the test finished, so rows never jump mid-test.
+                        val shown = if (sortByPing && !testingThisGroup) {
                             group.profiles.sortedBy { profile ->
                                 pings[profile.id]?.takeIf { it >= 0 } ?: Int.MAX_VALUE
                             }
@@ -582,6 +588,7 @@ fun ConfigsScreen(
 
     if (showAddSubDialog) {
         AddSubscriptionDialog(
+            existingNames = settings.customSubs.map { it.name }.toSet(),
             onDismiss = { showAddSubDialog = false },
             onConfirm = { name, url ->
                 viewModel.addSubscription(name, url)
@@ -607,6 +614,7 @@ fun ConfigsScreen(
     editSub?.let { sub ->
         EditSubscriptionDialog(
             subscription = sub,
+            existingNames = settings.customSubs.map { it.name }.toSet(),
             onDismiss = { editSub = null },
             onConfirm = { name, url ->
                 viewModel.updateSubscription(sub.name, name, url)

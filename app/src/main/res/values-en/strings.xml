@@ -22,6 +22,11 @@
     <string name="ping">Ping</string>
     <string name="ping_unsupported">Not supported</string>
     <string name="core_stopped">The VPN core stopped; the connection was closed</string>
+    <string name="undo">Undo</string>
+    <string name="copy">Copy</string>
+    <string name="close">Close</string>
+    <string name="search">Search</string>
+    <string name="usage_bar_value">%1$s • ↓ %2$s • ↑ %3$s</string>
     <string name="reconnect">Reconnect</string>
     <string name="invalid_port">Port must be between 1024 and 65535</string>
     <string name="invalid_dns">Invalid DNS address; enter an IP such as 1.1.1.1</string>

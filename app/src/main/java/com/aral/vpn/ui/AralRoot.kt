@@ -21,8 +21,10 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,7 +85,15 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
         LaunchedEffect(message, showFox) {
             if (showFox) return@LaunchedEffect
             message?.let {
-                snackbarHostState.showSnackbar(it)
+                val undo = viewModel.undoAvailable.value
+                val result = snackbarHostState.showSnackbar(
+                    message = it,
+                    actionLabel = if (undo) context.getString(R.string.undo) else null,
+                    duration = SnackbarDuration.Short
+                )
+                if (undo && result == SnackbarResult.ActionPerformed) {
+                    viewModel.undoDelete()
+                }
                 viewModel.consumeMessage()
             }
         }
@@ -97,7 +107,11 @@ fun AralRoot(viewModel: AralViewModel = viewModel()) {
                 // FOX: the Firefox VPN as a second app inside ARAL.
                 FoxAppScreen(
                     viewModel = viewModel,
-                    onSelectMethod = { methodName = it.name }
+                    onSelectMethod = { next ->
+                        methodName = next.name
+                        // ARAL and FOX keep their own selected server.
+                        if (next == AppMethod.ARAL) viewModel.restoreArlSelection()
+                    }
                 )
             } else {
                 Scaffold(

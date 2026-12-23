@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,8 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,13 +32,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.aral.vpn.R
 import com.aral.vpn.core.UsageBucket
+import com.aral.vpn.core.formatSize
 import com.aral.vpn.ui.theme.AralTan
 
 /**
@@ -51,6 +60,8 @@ fun UsageChart(
     val uploadColor = AralTan
     val gridColor = MaterialTheme.colorScheme.outline
     val progress = remember { Animatable(0f) }
+    // Tapped bar index, shown as a value line under the chart.
+    var selectedIndex by remember(buckets) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(buckets) {
         progress.snapTo(0f)
@@ -65,6 +76,15 @@ fun UsageChart(
                 Modifier
                     .fillMaxWidth()
                     .height(chartHeight)
+                    .pointerInput(buckets) {
+                        detectTapGestures { pos ->
+                            if (buckets.isNotEmpty()) {
+                                val idx = ((pos.x / (size.width / buckets.size)).toInt())
+                                    .coerceIn(0, buckets.lastIndex)
+                                selectedIndex = if (selectedIndex == idx) null else idx
+                            }
+                        }
+                    }
             ) {
                 // Dashed gridlines at 25 / 50 / 75 %.
                 val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 10f), 0f)
@@ -139,16 +159,37 @@ fun UsageChart(
         }
 
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth()) {
-            buckets.forEach { bucket ->
+        // Bars are drawn left-to-right, so labels use the same direction in RTL
+        // too; otherwise every label sits under the wrong bar.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth()) {
+                buckets.forEach { bucket ->
+                    Text(
+                        text = bucket.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        selectedIndex?.let { index ->
+            buckets.getOrNull(index)?.let { bucket ->
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = bucket.label,
+                    text = stringResource(
+                        R.string.usage_bar_value,
+                        bucket.label,
+                        formatSize(bucket.down),
+                        formatSize(bucket.up)
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center
                 )
             }
         }

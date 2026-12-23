@@ -52,6 +52,11 @@ class SettingsStore(private val context: Context) {
 
     companion object {
         const val BOOT_PREFS = "aral_boot"
+        private const val PREF_DARK_THEME = "darkTheme"
+
+        fun readDarkTheme(context: Context): Boolean = context
+            .getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_DARK_THEME, true)
 
         val KEY_SUBS = stringPreferencesKey("custom_subs")
         val KEY_SOCKS_PORT = intPreferencesKey("socks_port")
@@ -61,6 +66,8 @@ class SettingsStore(private val context: Context) {
         val KEY_BYPASS_LAN = booleanPreferencesKey("bypass_lan")
         val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
         val KEY_SELECTED_ID = stringPreferencesKey("selected_profile_id")
+        /** Last selected ARAL config, kept separate from the FOX selection. */
+        val KEY_LAST_ARAL_ID = stringPreferencesKey("last_arl_profile_id")
         val KEY_SPLIT_MODE = intPreferencesKey("split_mode")
         val KEY_SPLIT_APPS = stringPreferencesKey("split_apps")
         val KEY_AUTO_SYNC_SUBS = booleanPreferencesKey("auto_sync_subs")
@@ -123,6 +130,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setDarkTheme(value: Boolean) {
         context.aralDataStore.edit { it[KEY_DARK_THEME] = value }
+        // Synchronous mirror so the first frame after launch already uses the
+        // saved theme (no dark/light flash before DataStore answers).
+        context.getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_DARK_THEME, value).apply()
     }
 
     suspend fun setSplitTunnel(mode: Int, apps: Set<String>) {
@@ -256,6 +267,14 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun readSelectedId(): String? = context.aralDataStore.data.first()[KEY_SELECTED_ID]
+
+    suspend fun saveLastArlId(id: String?) {
+        context.aralDataStore.edit {
+            if (id == null) it.remove(KEY_LAST_ARAL_ID) else it[KEY_LAST_ARAL_ID] = id
+        }
+    }
+
+    suspend fun readLastArlId(): String? = context.aralDataStore.data.first()[KEY_LAST_ARAL_ID]
 
     // ------------------------------------------------------------ traffic log
 

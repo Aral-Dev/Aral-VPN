@@ -84,7 +84,9 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- state
 
-    private val _settings = MutableStateFlow(AppSettings())
+    private val _settings = MutableStateFlow(
+        AppSettings(darkTheme = SettingsStore.readDarkTheme(appContext))
+    )
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private val _profiles = MutableStateFlow<List<ProxyProfile>>(emptyList())
@@ -158,6 +160,13 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** Last deleted profile, offered as an Undo action in the snackbar. */
+    private val _undoAvailable = MutableStateFlow(false)
+    val undoAvailable: StateFlow<Boolean> = _undoAvailable.asStateFlow()
+    private var deletedForUndo: ProxyProfile? = null
+    private var deletedFromManual = false
+    private var lastArlId: String? = null
 
     /** Settings that only take effect on a new connection changed while connected. */
     private val _needsReconnect = MutableStateFlow(false)
@@ -280,6 +289,9 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             ProfileRepository.migrateStableIds(store)
             _selectedId.value = store.readSelectedId()
             _profiles.value = ProfileRepository.loadAll(store)
+            lastArlId = store.readLastArlId() ?: _selectedId.value?.takeIf {
+                it != FoxManager.FOX_ID
+            }
             updateSelected()
             // The public list ships with the app: fetch it once when it is missing.
             val hasPublic = _profiles.value.any {
@@ -397,6 +409,38 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         _selectedId.value = id
         updateSelected()
         viewModelScope.launch { store.saveSelectedId(id) }
+        if (id != FoxManager.FOX_ID) {
+            lastArlId = id
+            viewModelScope.launch { store.saveLastArlId(id) }
+        }
+    }
+
+    /** Back to ARAL: restore the ARAL config that was selected before FOX. */
+    fun restoreArlSelection() {
+        if (_selectedId.value != FoxManager.FOX_ID) return
+        val id = lastArlId
+        if (id != null && _profiles.value.any { it.id == id }) {
+            selectProfile(id)
+        } else {
+            _selectedId.value = null
+            updateSelected()
+            viewModelScope.launch { store.saveSelectedId(null) }
+        }
+    }
+
+    /** Re-adds the last deleted profile (snackbar Undo). */
+    fun undoDelete() {
+        val profile = deletedForUndo ?: return
+        val key = if (deletedFromManual) SettingsStore.KEY_MANUAL_PROFILES
+        else SettingsStore.KEY_SUB_PROFILES
+        deletedForUndo = null
+        _undoAvailable.value = false
+        viewModelScope.launch {
+            store.updateProfiles(key) { current ->
+                current.filterNot { it.id == profile.id } + profile
+            }
+            refreshProfiles()
+        }
     }
 
     // ------------------------------------------------------------ connection
@@ -714,12 +758,16 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteProfile(id: String) {
         viewModelScope.launch {
             val profile = _profiles.value.firstOrNull { it.id == id } ?: return@launch
-            val key = if (profile.source == "manual") {
+            val manual = profile.source == "manual"
+            val key = if (manual) {
                 SettingsStore.KEY_MANUAL_PROFILES
             } else {
                 SettingsStore.KEY_SUB_PROFILES
             }
             store.updateProfiles(key) { current -> current.filterNot { it.id == id } }
+            deletedForUndo = profile
+            deletedFromManual = manual
+            _undoAvailable.value = true
             if (_selectedId.value == id) {
                 _selectedId.value = null
                 store.saveSelectedId(null)
