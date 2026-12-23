@@ -608,6 +608,7 @@ private fun FoxServersTab(fox: FoxState, viewModel: AralViewModel) {
     // them for a while, so opening the tab stays quick. Results stream in
     // one by one through FoxManager.state.
     fun warnIfNobodyAnswered() {
+        if (FoxManager.pinging.value) return
         val locs = FoxManager.state.value.locations
         if (locs.isNotEmpty() && locs.none { it.pingMs > 0L }) {
             viewModel.postMessage(context.getString(R.string.fox_ping_none))
