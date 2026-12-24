@@ -352,27 +352,81 @@ object FoxManager {
     // Mozilla and to the control plane (sign-in, Guardian token, server list,
     // latency tests) through `network.upstream_proxy`, so Mozilla answers
     // when direct, alternate, SNI-split and first-byte routes all time out.
+    //
     // The engine runs as a child process beside the core, exactly as the
-    // reference app's core runs it (internal/warp in the core source).
+    // reference app's core runs it (internal/warp in the core source), and
+    // its supervision copies that code: it picks a server name that gets
+    // through before starting, tries the ways lightest first (sni, plain,
+    // fragment, fragment-fine), switches way when no gateway answers or when
+    // tunnels are cut soon after they come up, waits longer after each full
+    // round, and remembers what worked. It is kept alive by the VPN service
+    // while a Fox connection is up, not only while the Fox screen is open.
 
     private const val WARP_PORT = 10830
+    private const val WARP_PROBE_HOST = "162.159.198.2"
+    private const val WARP_PROBE_PORT = 443
+    private const val WARP_SNI_PROBE_WAIT_MS = 4_000L
+    private const val WARP_SNI_PREFER_WAIT_MS = 1_500L
+    private const val WARP_SHORT_TUNNEL_MS = 60_000L
+    private const val WARP_CUT_SHORT_LIMIT = 3
+    private val WARP_RESTART_STEPS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L, 60_000L)
     private val WARP_SNI_NAMES = listOf(
         "android.chat.openai.com", "openai.com", "chatgpt.com",
         "grok.com", "nodejs.org", "hubspot.com"
     )
 
+    /** One way of reaching a WARP gateway (evasion.Tunnels in the core). */
+    private enum class WarpWay(
+        val label: String,
+        val args: List<String>,
+        val env: List<String>,
+        val picksSni: Boolean
+    ) {
+        SNI("sni", emptyList(), emptyList(), true),
+        PLAIN("plain", emptyList(), emptyList(), false),
+        FRAGMENT(
+            "fragment",
+            listOf("--fragment", "--fragment-size", "100-200", "--fragment-delay", "1-3"),
+            listOf("AETHER_MASQUE_H2_FRAGMENT_SNI=1"),
+            false
+        ),
+        FRAGMENT_FINE(
+            "fragment-fine",
+            listOf("--fragment"),
+            listOf("AETHER_MASQUE_H2_FRAGMENT_SNI=1"),
+            false
+        )
+    }
+
+    private val warpWays = WarpWay.values().toList()
+
     // Guards only the engine process state; core API calls stay outside it so
     // they never wait on this lock while holding another one.
     private val warpLock = Any()
+    // One supervisor at a time: the UI poll, awaitWarp and the VPN service all
+    // call ensureWarp().
+    private val warpSupervise = Any()
 
     @Volatile private var warpProcess: Process? = null
     @Volatile private var warpPort: Int = 0
     @Volatile private var warpReady: Boolean = false
     @Volatile private var warpNoGateway: Boolean = false
     @Volatile private var warpStartedAt: Long = 0L
+    @Volatile private var warpUpAt: Long = 0L
+    @Volatile private var warpShortTunnels: Int = 0
     @Volatile private var warpAttempt: Int = 0
+    @Volatile private var warpWayIndex: Int = 0
+    @Volatile private var warpTriedWays: Int = 0
+    @Volatile private var warpFailRounds: Int = 0
+    @Volatile private var warpNextStartAt: Long = 0L
+    @Volatile private var warpGeneration: Int = 0
+    @Volatile private var warpStopping: Boolean = false
+    @Volatile private var warpCurrentWay: WarpWay = WarpWay.SNI
+    @Volatile private var warpCurrentSni: String = ""
     @Volatile private var warpLogFile: File? = null
     @Volatile private var warpLogOffset: Long = 0L
+    @Volatile private var warpStateFile: File? = null
+    @Volatile private var warpEverStarted: Boolean = false
 
     /** True while the WARP tunnel is up and the core goes through it. */
     fun isWarpReady(): Boolean = warpReady && warpProcess?.isAlive == true && warpPort > 0
@@ -393,39 +447,179 @@ object FoxManager {
         }.getOrDefault(0)
     }
 
+    // ------------------------------------------------------ remember what worked
+
+    /** Last way and server name that carried a tunnel (state.txt in the warp folder). */
+    private fun rememberedWayIndex(): Int {
+        val text = runCatching { warpStateFile?.takeIf { it.exists() }?.readText().orEmpty() }
+            .getOrDefault("")
+        val way = text.lineSequence()
+            .firstOrNull { it.startsWith("way=") }
+            ?.substringAfter("way=")?.trim().orEmpty()
+        val index = warpWays.indexOfFirst { it.label == way }
+        return if (index >= 0) index else 0
+    }
+
+    private fun rememberedSni(): String {
+        val text = runCatching { warpStateFile?.takeIf { it.exists() }?.readText().orEmpty() }
+            .getOrDefault("")
+        return text.lineSequence()
+            .firstOrNull { it.startsWith("sni=") }
+            ?.substringAfter("sni=")?.trim().orEmpty()
+    }
+
+    private fun rememberWarp(way: WarpWay, sni: String) {
+        val file = warpStateFile ?: return
+        runCatching {
+            val old = if (file.exists()) file.readText() else ""
+            val oldSni = old.lineSequence().firstOrNull { it.startsWith("sni=") }
+                ?.substringAfter("sni=")?.trim().orEmpty()
+            val keepSni = if (way.picksSni) sni else oldSni
+            file.writeText("way=${way.label}\nsni=$keepSni\n")
+        }
+    }
+
+    // ----------------------------------------------------------- server name
+
+    /** One TLS handshake to a WARP gateway with [name]; true when it got through. */
+    private fun probeSni(name: String, timeoutMs: Int): Boolean = runCatching {
+        val raw = Socket()
+        try {
+            raw.connect(InetSocketAddress(WARP_PROBE_HOST, WARP_PROBE_PORT), timeoutMs)
+            raw.soTimeout = timeoutMs
+            val trustAll = object : javax.net.ssl.X509TrustManager {
+                override fun checkClientTrusted(
+                    chain: Array<out java.security.cert.X509Certificate>?, authType: String?
+                ) = Unit
+                override fun checkServerTrusted(
+                    chain: Array<out java.security.cert.X509Certificate>?, authType: String?
+                ) = Unit
+                override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
+                    emptyArray()
+            }
+            val context = javax.net.ssl.SSLContext.getInstance("TLS")
+            context.init(null, arrayOf<javax.net.ssl.TrustManager>(trustAll), null)
+            val ssl = context.socketFactory.createSocket(raw, name, WARP_PROBE_PORT, true)
+                as javax.net.ssl.SSLSocket
+            val params = ssl.sslParameters
+            params.serverNames = listOf(javax.net.ssl.SNIHostName(name))
+            params.applicationProtocols = arrayOf("h2")
+            ssl.sslParameters = params
+            ssl.startHandshake()
+            runCatching { ssl.close() }
+            true
+        } finally {
+            runCatching { raw.close() }
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Tries every candidate name at once and returns the first, in order,
+     * whose handshake succeeded (the reference core does the same before it
+     * starts the engine, so a blocked name costs seconds, not a whole scan).
+     */
+    private fun pickWarpSni(names: List<String>): String {
+        if (names.isEmpty()) return ""
+        val count = names.size
+        val ok = BooleanArray(count)
+        val done = BooleanArray(count)
+        val signal = Object()
+        names.forEachIndexed { i, name ->
+            Thread {
+                val passed = probeSni(name, WARP_SNI_PROBE_WAIT_MS.toInt() - 500)
+                synchronized(signal) {
+                    ok[i] = passed
+                    done[i] = true
+                    signal.notifyAll()
+                }
+            }.also { it.isDaemon = true; it.start() }
+        }
+        val start = System.currentTimeMillis()
+        var firstSuccessAt = 0L
+        synchronized(signal) {
+            while (true) {
+                var earlierDone = true
+                for (i in 0 until count) {
+                    if (ok[i] && earlierDone) return names[i]
+                    if (!done[i]) earlierDone = false
+                }
+                val now = System.currentTimeMillis()
+                if (firstSuccessAt == 0L && ok.any { it }) firstSuccessAt = now
+                if (firstSuccessAt > 0L && now - firstSuccessAt >= WARP_SNI_PREFER_WAIT_MS) {
+                    for (i in 0 until count) if (ok[i]) return names[i]
+                    return ""
+                }
+                if (now - start >= WARP_SNI_PROBE_WAIT_MS) return ""
+                if (done.all { it }) break
+                runCatching { signal.wait(50L) }
+            }
+            for (i in 0 until count) if (ok[i]) return names[i]
+        }
+        return ""
+    }
+
+    /** Remembered name first, then the reference list, each once. */
+    private fun sniCandidates(): List<String> {
+        val out = ArrayList<String>(WARP_SNI_NAMES.size + 1)
+        val seen = HashSet<String>()
+        val remembered = rememberedSni().lowercase()
+        if (remembered.isNotEmpty()) {
+            out += remembered
+            seen += remembered
+        }
+        for (name in WARP_SNI_NAMES) {
+            val n = name.lowercase()
+            if (seen.add(n)) out += n
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------- process
+
     /** Starts the engine on a free loopback port; false when it cannot start. */
-    private fun startWarpEngine(ctx: Context): Boolean {
-        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
-        if (!bin.exists()) return false
+    private fun startWarpEngineLocked(ctx: Context, bin: File, way: WarpWay, sni: String): Boolean {
         val port = freeWarpPort()
         if (port <= 0) return false
         val dir = File(ctx.filesDir, "fox/warp").apply { mkdirs() }
         val log = File(dir, "aether.log")
-        val sni = WARP_SNI_NAMES[warpAttempt % WARP_SNI_NAMES.size]
-        warpAttempt++
         return try {
-            log.appendText("\n--- ARAL: engine start port=$port sni=$sni ---\n")
+            log.appendText("\n--- ARAL: engine start way=${way.label} port=$port sni=${sni.ifBlank { "-" }} ---\n")
             warpLogFile = log
             warpLogOffset = log.length()
-            val pb = ProcessBuilder(bin.absolutePath, "--masque", "--h2", "--bind", "$HOST:$port")
+            val args = ArrayList<String>(8)
+            args += listOf("--masque", "--h2", "--bind", "$HOST:$port")
+            args += way.args
+            val pb = ProcessBuilder(listOf(bin.absolutePath) + args)
             pb.directory(dir)
             pb.redirectErrorStream(true)
             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log))
             val env = pb.environment()
             // Same tuning as the reference core: a turbo scan stops at the
-            // first gateway that answers, the inner MTU fits a mobile path,
-            // and the server name is one the filter lets through.
+            // first gateway that answers, and the inner MTU fits a mobile
+            // path. Its own keepalive timing is left alone on purpose.
+            env["NO_COLOR"] = "1"
             env["AETHER_QUICK_RECONNECT"] = "1"
             env["AETHER_SCAN"] = "turbo"
             env["AETHER_MASQUE_MTU"] = "1280"
-            env["AETHER_MASQUE_SNI"] = sni
+            env["LD_LIBRARY_PATH"] = ctx.applicationInfo.nativeLibraryDir
+            way.env.forEach { kv ->
+                val key = kv.substringBefore("=", "")
+                if (key.isNotEmpty()) env[key] = kv.substringAfter("=", "")
+            }
+            if (way.picksSni && sni.isNotBlank()) env["AETHER_MASQUE_SNI"] = sni
             val p = pb.start()
             warpProcess = p
             warpPort = port
             warpReady = false
             warpNoGateway = false
             warpStartedAt = System.currentTimeMillis()
-            Log.i(TAG, "WARP engine started port=$port sni=$sni")
+            warpUpAt = 0L
+            warpShortTunnels = 0
+            warpCurrentWay = way
+            warpCurrentSni = sni
+            warpAttempt++
+            warpEverStarted = true
+            Log.i(TAG, "WARP engine started way=${way.label} port=$port sni=${sni.ifBlank { "-" }}")
             true
         } catch (t: Throwable) {
             Log.w(TAG, "WARP engine did not start: ${t.message}")
@@ -436,7 +630,7 @@ object FoxManager {
         }
     }
 
-    /** Reads what the engine wrote since the last check. */
+    /** Reads what the engine wrote since the last check (call under warpLock). */
     private fun checkWarpLog() {
         val log = warpLogFile ?: return
         val len = if (log.exists()) log.length() else 0L
@@ -451,11 +645,47 @@ object FoxManager {
                 String(buf, Charsets.UTF_8)
             }
         }.getOrNull() ?: return
-        if (text.contains("socks5 server listening")) warpReady = true
-        if (text.contains("no usable MASQUE gateway found")) warpNoGateway = true
+        val now = System.currentTimeMillis()
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            when {
+                line.contains("socks5 server listening") -> {
+                    val firstUp = !warpReady
+                    warpReady = true
+                    warpUpAt = now
+                    warpShortTunnels = 0
+                    warpNoGateway = false
+                    if (firstUp) {
+                        warpTriedWays = 0
+                        warpFailRounds = 0
+                        rememberWarp(warpCurrentWay, warpCurrentSni)
+                        Log.i(TAG, "WARP tunnel ready way=${warpCurrentWay.label} sni=${warpCurrentSni.ifBlank { "-" }}")
+                    }
+                }
+                line.contains("no usable MASQUE gateway found") -> {
+                    warpNoGateway = true
+                    warpReady = false
+                }
+                line.contains("tunnel ended") -> {
+                    // A cut tunnel: three short ones in a row end this way.
+                    warpReady = false
+                    if (warpUpAt == 0L || now - warpUpAt < WARP_SHORT_TUNNEL_MS) {
+                        warpShortTunnels++
+                    } else {
+                        warpShortTunnels = 0
+                    }
+                    warpUpAt = 0L
+                }
+                line.contains("reconnecting") -> {
+                    warpReady = false
+                    warpUpAt = 0L
+                }
+            }
+        }
     }
 
-    /** Stops the engine process; the state is cleared. */
+    /** Stops the engine process; the state is cleared (call under warpLock). */
     private fun stopWarpEngineLocked() {
         val p = warpProcess
         warpProcess = null
@@ -463,6 +693,7 @@ object FoxManager {
         warpReady = false
         warpNoGateway = false
         warpStartedAt = 0L
+        warpUpAt = 0L
         if (p != null) {
             runCatching { p.destroy() }
             if (!runCatching { p.waitFor(1, TimeUnit.SECONDS) }.getOrDefault(false)) {
@@ -471,9 +702,29 @@ object FoxManager {
         }
     }
 
+    /**
+     * Moves to the next way right away; after a full round with no tunnel it
+     * waits (2, 5, 15, 30, 60 s) and starts again from the remembered way.
+     */
+    private fun rotateWayLocked() {
+        warpTriedWays++
+        if (warpTriedWays >= warpWays.size) {
+            warpTriedWays = 0
+            warpFailRounds++
+            warpWayIndex = rememberedWayIndex()
+            val wait = WARP_RESTART_STEPS[minOf(warpFailRounds - 1, WARP_RESTART_STEPS.lastIndex)]
+            warpNextStartAt = System.currentTimeMillis() + wait
+        } else {
+            warpWayIndex = (warpWayIndex + 1) % warpWays.size
+            warpNextStartAt = 0L
+        }
+    }
+
     /** Points the core's control plane and Mozilla connections at our engine. */
     private fun applyWarpProxy() {
-        val addr = "$HOST:$warpPort"
+        val port = warpPort
+        if (port <= 0) return
+        val addr = "$HOST:$port"
         runCatching {
             val cfg = coreConfig()
             val net = cfg.optJSONObject("network") ?: JSONObject().also { cfg.put("network", it) }
@@ -509,8 +760,9 @@ object FoxManager {
 
     /**
      * Keeps the WARP engine running: starts it, notices when its tunnel is up
-     * and points the core at it. Blocking: call it from a background thread.
-     * Returns true when the tunnel is up and the core uses it.
+     * or cut, switches way when needed and points the core at it. Blocking:
+     * call it from a background thread. Returns true when the tunnel is up
+     * and the core uses it.
      */
     fun ensureWarp(context: Context): Boolean {
         val ctx = context.applicationContext
@@ -520,30 +772,93 @@ object FoxManager {
             clearStaleWarpProxy()
             return false
         }
-        val ready = synchronized(warpLock) {
-            val p = warpProcess
-            if (p == null || !p.isAlive) {
-                warpProcess = null
-                warpReady = false
-                warpNoGateway = false
-                val age = System.currentTimeMillis() - warpStartedAt
-                if (warpStartedAt == 0L || age >= 2000L) startWarpEngine(ctx)
-                false
-            } else {
-                checkWarpLog()
-                if (!warpReady && warpNoGateway) {
-                    // This server name got no gateway: stop and try the next.
-                    runCatching { p.destroy() }
-                    warpProcess = null
-                    warpPort = 0
+        if (warpStateFile == null) warpStateFile = File(ctx.filesDir, "fox/warp/state.txt")
+        val ready = synchronized(warpSupervise) supervise@{
+            if (warpStopping) return false
+            var started = false
+            var up = false
+            var startWay: WarpWay? = null
+            var startSni = ""
+            var gen = 0
+            synchronized(warpLock) {
+                val p = warpProcess
+                if (p != null && p.isAlive) {
+                    checkWarpLog()
+                    if (warpNoGateway || warpShortTunnels >= WARP_CUT_SHORT_LIMIT) {
+                        // No gateway on this way, or tunnels cut soon after they
+                        // came up: end the run and try the next way at once.
+                        warpNoGateway = false
+                        warpShortTunnels = 0
+                        stopWarpEngineLocked()
+                        rotateWayLocked()
+                    } else {
+                        up = warpReady
+                    }
+                } else if (p != null) {
+                    // It ran and exited on its own (no gateway, or a crash).
+                    checkWarpLog()
+                    val rotate = warpNoGateway || warpReady || warpShortTunnels > 0
                     warpNoGateway = false
-                    false
-                } else {
-                    warpReady
+                    stopWarpEngineLocked()
+                    if (rotate) {
+                        rotateWayLocked()
+                    } else {
+                        warpNextStartAt = System.currentTimeMillis() + 2_000L
+                    }
+                }
+                if (!up && warpProcess == null) {
+                    val now = System.currentTimeMillis()
+                    if (warpNextStartAt > now) return@synchronized
+                    if (warpNextStartAt == 0L && !warpEverStarted) {
+                        warpWayIndex = rememberedWayIndex()
+                    }
+                    warpNextStartAt = 0L
+                    startWay = warpWays[warpWayIndex % warpWays.size]
+                    startSni = if (startWay!!.picksSni) rememberedSni() else ""
+                    gen = warpGeneration
+                    started = true
                 }
             }
+            if (up) {
+                if (token != null) applyWarpProxy()
+                return@supervise true
+            }
+            if (!started || startWay == null) return@supervise false
+
+            var sni = startSni
+            if (startWay!!.picksSni) {
+                // Names are probed outside warpLock so stop() never waits on it.
+                val candidates = sniCandidates()
+                val ordered = if (startSni.isNotBlank()) {
+                    listOf(startSni) + candidates.filter { !it.equals(startSni, true) }
+                } else {
+                    candidates
+                }
+                val chosen = pickWarpSni(ordered)
+                if (chosen.isBlank()) {
+                    // No name got through at all: this way cannot start now.
+                    synchronized(warpLock) {
+                        if (gen == warpGeneration) {
+                            Log.w(TAG, "WARP: none of ${candidates.size} server names got through")
+                            rotateWayLocked()
+                        }
+                    }
+                    return@supervise false
+                }
+                sni = chosen
+            }
+            synchronized(warpLock) {
+                if (gen != warpGeneration) return@synchronized false
+                val cur = warpProcess
+                if (cur != null && cur.isAlive) return@synchronized false
+                val ok = startWarpEngineLocked(ctx, bin, startWay!!, sni)
+                if (!ok) {
+                    rotateWayLocked()
+                    warpNextStartAt = System.currentTimeMillis() + 2_000L
+                }
+                false
+            }
         }
-        if (ready && token != null) applyWarpProxy()
         return ready
     }
 
@@ -563,9 +878,61 @@ object FoxManager {
         }
     }
 
+    /**
+     * The phone moved to another network (Wi-Fi <-> mobile): the old tunnel
+     * belonged to the network that is gone. Start again from the remembered
+     * way with fresh names, as the reference core does on a change.
+     */
+    fun onNetworkChanged() {
+        synchronized(warpLock) {
+            warpGeneration++
+            warpNextStartAt = 0L
+            warpTriedWays = 0
+            warpFailRounds = 0
+            warpShortTunnels = 0
+            warpNoGateway = false
+            warpWayIndex = rememberedWayIndex()
+            if (warpProcess != null) stopWarpEngineLocked()
+        }
+    }
+
+    /** Tells the Fox core that a network is back so it opens a new session. */
+    fun notifyNetworkAvailable() {
+        if (token == null) return
+        runCatching { request("POST", "/api/proxy/restart", JSONObject()) }
+            .onFailure { Log.w(TAG, "proxy restart after network change failed: ${it.message}") }
+    }
+
+    /**
+     * Called by the VPN service while a Fox connection is up: starts the core
+     * again if it stopped, then keeps the WARP engine supervised.
+     */
+    fun keepAlive(context: Context) {
+        val ctx = context.applicationContext
+        val proc = process
+        if (proc == null || !proc.isAlive || token == null) {
+            val restarted = ensureStarted(ctx)
+            if (restarted) {
+                runCatching { awaitWarp(ctx, 10_000L) }
+                runCatching { request("POST", "/api/power", JSONObject().put("on", true)) }
+                refresh()
+            }
+        }
+        ensureWarp(ctx)
+    }
+
     /** Stops the engine and clears the upstream proxy the core used for it. */
     private fun stopWarp() {
-        synchronized(warpLock) { stopWarpEngineLocked() }
+        synchronized(warpLock) {
+            warpGeneration++
+            warpStopping = true
+            warpTriedWays = 0
+            warpFailRounds = 0
+            warpNextStartAt = 0L
+            warpEverStarted = false
+            stopWarpEngineLocked()
+            warpStopping = false
+        }
         if (token == null) return
         runCatching {
             val cfg = coreConfig()
@@ -1106,6 +1473,22 @@ object FoxManager {
                 level = e.optString("level"),
                 message = branded(e.optString("message"))
             )
+        }
+        // The last WARP engine lines, so the FOX log viewer shows the tunnel
+        // state too (which way runs, gateway, a cut tunnel, a reconnect).
+        val dir = appContext?.filesDir
+        val engineLog = dir?.let { File(it, "fox/warp/aether.log") }
+        if (engineLog != null && engineLog.exists()) {
+            val ansi = Regex("\u001B\\[[0-9;]*[A-Za-z]")
+            val lines = runCatching { engineLog.readLines() }.getOrDefault(emptyList())
+                .asReversed()
+                .map { ansi.replace(it, "").trim() }
+                .filter { it.isNotEmpty() }
+                .take(20)
+                .reversed()
+            lines.forEachIndexed { i, line ->
+                out += FoxLogEntry(id = 2_000_000L + i, level = "warp", message = line.take(300))
+            }
         }
         return out
     }

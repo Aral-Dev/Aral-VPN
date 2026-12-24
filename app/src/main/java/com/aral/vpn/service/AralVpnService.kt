@@ -3,6 +3,10 @@ package com.aral.vpn.service
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -71,6 +75,14 @@ class AralVpnService : VpnService() {
     private var notificationShown = false
     /** The current connection uses the Fox core (stop it on disconnect). */
     private var usingFox = false
+
+    /** Keeps the Fox WARP engine supervised while the Fox VPN is up. */
+    private var foxWatch: Job? = null
+
+    /** The real (non-VPN) network the VPN runs on; the phone's network callback sets it. */
+    private var underlyingNetwork: Network? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastNetworkChangeAt = 0L
 
     // Daily traffic log: the core reports cumulative counters, so the service
     // keeps the last value and records only the difference every 15 seconds.
@@ -235,6 +247,9 @@ class AralVpnService : VpnService() {
         startForeground(NOTIFICATION_ID, buildNotification(0, 0, 0))
         notificationShown = true
         setTileConnected(true)
+        startNetworkWatch()
+        applyUnderlyingNetwork()
+        if (usingFox) startFoxWatch()
         broadcastState(ConnState.CONNECTED)
 
         ticker = scope.launch {
@@ -301,6 +316,106 @@ class AralVpnService : VpnService() {
         pendingDown = 0
         lastUsageFlush = now
         scope.launch { runCatching { store.addTraffic(up, down) } }
+    }
+
+    /**
+     * Watches the phone's real (non-VPN) network, like the reference app:
+     * the VPN follows it as its underlying network, and a Fox connection
+     * (WARP tunnel + Mozilla session) starts again when the network changes.
+     */
+    private fun startNetworkWatch() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                val changed = underlyingNetwork != null && underlyingNetwork != network
+                underlyingNetwork = network
+                applyUnderlyingNetwork()
+                if (changed) onNetworkChanged()
+            }
+
+            override fun onLost(network: Network) {
+                if (underlyingNetwork == network) {
+                    underlyingNetwork = null
+                    applyUnderlyingNetwork()
+                }
+            }
+        }
+        networkCallback = callback
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(request, callback) }
+            .onFailure { networkCallback = null }
+    }
+
+    private fun stopNetworkWatch() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+
+    /** Tells the system which real network sits under this VPN. */
+    private fun applyUnderlyingNetwork() {
+        runCatching {
+            val net = underlyingNetwork
+            setUnderlyingNetworks(if (net != null) arrayOf(net) else null)
+        }
+    }
+
+    /**
+     * The network changed: the WARP tunnel and Mozilla session belonged to
+     * the old one. Restart the WARP engine from the remembered way and ask
+     * the Fox core to open a new session. Debounced so a burst of callbacks
+     * (Wi-Fi coming up, mobile handover) restarts once.
+     */
+    private fun onNetworkChanged() {
+        if (!usingFox) return
+        val now = System.currentTimeMillis()
+        if (now - lastNetworkChangeAt < 1500L) return
+        lastNetworkChangeAt = now
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                FoxManager.onNetworkChanged()
+                FoxManager.awaitWarp(applicationContext, 20_000L)
+                FoxManager.notifyNetworkAvailable()
+            }
+        }
+    }
+
+    /**
+     * Keeps the Fox core and its WARP engine alive while the Fox VPN is
+     * connected, whether the app's screen is open or not. Without this the
+     * engine was only watched from the Fox UI, so a cut tunnel stayed cut
+     * and a stopped engine was never started again once the app went to the
+     * background.
+     */
+    private fun startFoxWatch() {
+        if (foxWatch?.isActive == true) return
+        foxWatch = scope.launch(Dispatchers.IO) {
+            var lastRecover = 0L
+            while (isActive) {
+                delay(2000)
+                if (!usingFox || tun == null) break
+                val alive = runCatching { FoxManager.isAlive() }.getOrDefault(false)
+                if (!alive) {
+                    // The core died on its own: start it again and turn the
+                    // proxy on; Xray still points at the same local endpoint.
+                    val now = System.currentTimeMillis()
+                    if (now - lastRecover >= 8000L) {
+                        lastRecover = now
+                        runCatching {
+                            AralCoreManager.appendLog("fox core stopped; restarting")
+                            FoxManager.keepAlive(applicationContext)
+                        }
+                    }
+                } else {
+                    runCatching { FoxManager.ensureWarp(applicationContext) }
+                }
+            }
+        }
     }
 
     // --------------------------------------------------------------- TUN
@@ -375,6 +490,10 @@ class AralVpnService : VpnService() {
     private suspend fun stopAllService() = withContext(NonCancellable) {
         ticker?.cancel()
         ticker = null
+        foxWatch?.cancel()
+        foxWatch = null
+        stopNetworkWatch()
+        runCatching { setUnderlyingNetworks(null) }
         flushUsageIfDue(force = true)
         withContext(Dispatchers.IO) { AralCoreManager.stopCoreLoop() }
         if (usingFox) {
