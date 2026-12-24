@@ -123,10 +123,8 @@ import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.GlassNavBar
 import com.aral.vpn.ui.components.GlassNavItem
-import com.aral.vpn.ui.components.HomeGlobe
+import com.aral.vpn.ui.components.CountryFlagCard
 import com.aral.vpn.ui.components.ThemeToggle
-import com.aral.vpn.ui.components.globeDrag
-import com.aral.vpn.ui.components.rememberGlobeState
 import com.aral.vpn.ui.theme.AralSerif
 import com.aral.vpn.ui.theme.PingGreen
 import com.aral.vpn.ui.theme.PingYellow
@@ -379,41 +377,36 @@ private fun FoxHomeTab(
         }
     }
 
-    // Same living globe as the ARAL Home tab, centred on the Fox connect button.
-    var rootInWindow by remember { mutableStateOf(Offset.Zero) }
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    var buttonCenterInWindow by remember { mutableStateOf<Offset?>(null) }
-    val globeState = rememberGlobeState()
-    val density = LocalDensity.current
-    val globeRadiusPx = if (rootSize.width == 0) 0f
-    else minOf(rootSize.width * 0.37f, with(density) { 140.dp.toPx() })
-    val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
-    // Push the hero down so the whole globe sits below the header with a gap
-    // (button is 200dp tall, so its centre is 100dp below the content top).
-    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val globeRadiusDp = minOf(screenWidthDp * 0.37f, 140f)
-    val heroTopGap = (globeRadiusDp - 100f + 18f).coerceAtLeast(14f).dp
+    // The Fox exit country's flag as a dot matrix (like the ARAL Home tab).
+    val selectedLoc = fox.locations.firstOrNull {
+        if (fox.selectedCountry.isBlank()) it.recommended else it.code.equals(fox.selectedCountry, true)
+    }
+    val flagCode = selectedLoc?.code?.ifBlank { null } ?: fox.selectedCountry.ifBlank { null }
+    val flagName = if (fox.selectedCountry.isBlank()) recommended
+        else fox.locationName.ifBlank { fox.selectedCountry }
+    val flagSub = selectedLoc?.let { loc ->
+        listOfNotNull(
+            loc.city.takeIf { it.isNotBlank() && it != loc.name },
+            loc.server.takeIf { it.isNotBlank() }?.let { "${loc.code} ${it.substringBefore(":443")}" }
+        ).joinToString(" • ").ifBlank { null }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned {
-                rootInWindow = it.positionInWindow()
-                rootSize = it.size
-            }
-            .globeDrag(globeState, globeCenter, globeRadiusPx)
-    ) {
-    HomeGlobe(
-        center = globeCenter,
-        radiusPx = globeRadiusPx,
-        state = globeState,
-        modifier = Modifier.clipToBounds()
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = heroTopGap, bottom = 20.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Country hero.
+        item {
+            CountryFlagCard(
+                countryCode = flagCode,
+                title = flagName,
+                subtitle = flagSub,
+                active = connState == ConnState.CONNECTED,
+                pingText = selectedLoc?.pingMs?.takeIf { it > 0 }?.let { "$it ms" }
+            )
+        }
         if (fox.starting || fox.error != null || !fox.running) {
             item {
                 Card(
@@ -454,15 +447,7 @@ private fun FoxHomeTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            val origin = coords.positionInWindow()
-                            buttonCenterInWindow = origin + Offset(
-                                coords.size.width / 2f,
-                                coords.size.height / 2f
-                            )
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     ConnectButton(state = connState, seconds = seconds) { onToggle() }

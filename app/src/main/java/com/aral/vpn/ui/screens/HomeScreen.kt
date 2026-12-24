@@ -80,9 +80,7 @@ import com.aral.vpn.ui.AppMethod
 import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectionGraphCard
-import com.aral.vpn.ui.components.HomeGlobe
-import com.aral.vpn.ui.components.globeDrag
-import com.aral.vpn.ui.components.rememberGlobeState
+import com.aral.vpn.ui.components.CountryFlagCard
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.pingText
 import com.aral.vpn.ui.components.StatusChip
@@ -156,25 +154,11 @@ fun HomeScreen(
     }
 
     val quickList: List<ProxyProfile> = profiles
-
-    // Window positions of the backdrop root and the connect button, used to centre the globe on it.
-    var rootInWindow by remember { mutableStateOf(Offset.Zero) }
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    var buttonCenterInWindow by remember { mutableStateOf<Offset?>(null) }
-    val globeCenter = buttonCenterInWindow?.let { it - rootInWindow }
-    val globeState = rememberGlobeState()
-    val density = LocalDensity.current
-    val maxGlobeRadius = with(density) { 140.dp.toPx() }
-    val globeRadiusPx = if (rootSize.width == 0) 0f else minOf(rootSize.width * 0.37f, maxGlobeRadius)
-    // Push the hero down so the whole globe sits below the header with a gap
-    // (button is 200dp tall, so its centre is 100dp below the content top).
-    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val globeRadiusDp = minOf(screenWidthDp * 0.37f, 140f)
-    val heroTopGap = (globeRadiusDp - 100f + 18f).coerceAtLeast(14f).dp
+    val selectedCountry = selectedProfile?.let { countryCodes[it.address] }
+    val selectedPing = selectedProfile?.let { pings[it.id] }
 
     Column(modifier = modifier.fillMaxSize()) {
-    // Brand header lives outside the scroll/globe area, so the globe can
-    // never draw over it.
+    // Brand header lives outside the scroll area, so no hero can draw over it.
     AralTopBar(
         title = stringResource(R.string.app_name),
         darkTheme = settings.darkTheme,
@@ -194,23 +178,27 @@ fun HomeScreen(
         modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .onGloballyPositioned {
-                rootInWindow = it.positionInWindow()
-                rootSize = it.size
-            }
-            .globeDrag(globeState, globeCenter, globeRadiusPx)
     ) {
-    HomeGlobe(
-        center = globeCenter,
-        radiusPx = globeRadiusPx,
-        state = globeState,
-        modifier = Modifier.clipToBounds()
-    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = heroTopGap, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Country hero: the selected exit country's flag as a dot matrix.
+        item {
+            CountryFlagCard(
+                countryCode = selectedCountry,
+                title = selectedProfile?.name ?: stringResource(R.string.app_name),
+                subtitle = when (connState) {
+                    ConnState.CONNECTED -> stringResource(R.string.status_connected)
+                    ConnState.CONNECTING -> stringResource(R.string.status_connecting)
+                    ConnState.STOPPING -> stringResource(R.string.status_stopping)
+                    ConnState.DISCONNECTED -> stringResource(R.string.status_disconnected)
+                },
+                active = connState == ConnState.CONNECTED,
+                pingText = if (selectedPing == null) null else pingText(selectedPing)
+            )
+        }
         // Connection hero
         item {
             Column(
@@ -218,15 +206,7 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            val origin = coords.positionInWindow()
-                            buttonCenterInWindow = origin + Offset(
-                                coords.size.width / 2f,
-                                coords.size.height / 2f
-                            )
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     ConnectButton(state = connState, seconds = seconds) { handleMainButtonClick() }
