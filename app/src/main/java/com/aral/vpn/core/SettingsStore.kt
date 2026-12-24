@@ -35,7 +35,9 @@ data class AppSettings(
     /** Block ad and tracker domains through the Xray geosite rule. */
     val blockAds: Boolean = false,
     /** Show the server country flag; off by default (no extra lookups). */
-    val countryFlags: Boolean = false
+    val countryFlags: Boolean = false,
+    /** Split the TLS ClientHello (fragment) to get past DPI filters. */
+    val tlsFragment: Boolean = false
 )
 
 private val Context.aralDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -75,6 +77,7 @@ class SettingsStore(private val context: Context) {
         val KEY_IRAN_BYPASS_MIGRATED = booleanPreferencesKey("iran_bypass_migrated")
         val KEY_BLOCK_ADS = booleanPreferencesKey("block_ads")
         val KEY_COUNTRY_FLAGS = booleanPreferencesKey("country_flags")
+        val KEY_TLS_FRAGMENT = booleanPreferencesKey("tls_fragment")
 
         val KEY_SUB_PROFILES = stringPreferencesKey("sub_profiles")
         val KEY_MANUAL_PROFILES = stringPreferencesKey("manual_profiles")
@@ -105,7 +108,8 @@ class SettingsStore(private val context: Context) {
             autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true,
             iranBypass = p[KEY_IRAN_BYPASS] ?: false,
             blockAds = p[KEY_BLOCK_ADS] ?: false,
-            countryFlags = p[KEY_COUNTRY_FLAGS] ?: false
+            countryFlags = p[KEY_COUNTRY_FLAGS] ?: false,
+            tlsFragment = p[KEY_TLS_FRAGMENT] ?: false
         )
     }
 
@@ -185,6 +189,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setBlockAds(value: Boolean) {
         context.aralDataStore.edit { it[KEY_BLOCK_ADS] = value }
+    }
+
+    suspend fun setTlsFragment(value: Boolean) {
+        context.aralDataStore.edit { it[KEY_TLS_FRAGMENT] = value }
     }
 
     suspend fun setCountryFlags(value: Boolean) {

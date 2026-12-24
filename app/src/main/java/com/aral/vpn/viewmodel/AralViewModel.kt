@@ -40,6 +40,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, STOPPING }
 
@@ -61,10 +65,11 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
          * handful at a time keeps the phone responsive and the ports healthy;
          * a larger number made the tail of long lists fail.
          */
-        const val PING_CONCURRENCY = 3
+        /** Real pings running at once (v2rayNG's default is 16). */
+        const val PING_CONCURRENCY = 8
 
         /** Breathing room between waves so the native core can tear down. */
-        const val PING_WAVE_PAUSE_MS = 90L
+        const val PING_WAVE_PAUSE_MS = 0L
 
         /** Points kept for the home-screen connection graph. */
         const val SPEED_SAMPLES = 48
@@ -178,7 +183,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         settings.socksPort.toString(), settings.testUrl, settings.remoteDns,
         settings.bypassLan.toString(), settings.splitMode.toString(),
         settings.splitApps.sorted().joinToString(","),
-        settings.iranBypass.toString(), settings.blockAds.toString()
+        settings.iranBypass.toString(), settings.blockAds.toString(),
+        settings.tlsFragment.toString()
     ).joinToString("|")
 
     private val _fastestRunning = MutableStateFlow(false)
@@ -871,43 +877,46 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         ).toInt()
 
     /**
-     * Real-delay test of [targets] in small waves.
+     * Real-delay test of [targets] with up to [PING_CONCURRENCY] tests in
+     * flight, streaming results as they finish.
      *
-     * Each test starts its own short-lived Xray instance, so running a whole
-     * list at once starves the phone: later tests then time out and look dead
-     * even though the nodes are fine. Waves of [PING_CONCURRENCY] with a short
-     * pause between them keep the result identical from the first config to the
-     * last, stream results as they arrive and report progress.
+     * Each test starts its own short-lived Xray instance; the native core
+     * runs several of them at once safely (v2rayNG tests 16 at a time), and a
+     * fixed-sized pool keeps the phone from starving. Unlike fixed waves, a
+     * slow or dead node no longer holds back the next configs: a finished
+     * slot starts the next one at once, and each row updates the moment its
+     * figure arrives.
      */
     private suspend fun testInWaves(targets: List<ProxyProfile>): List<Pair<ProxyProfile, Int>> {
         if (targets.isEmpty()) return emptyList()
-        val results = ArrayList<Pair<ProxyProfile, Int>>(targets.size)
-        var tested = 0
-        _pingProgress.value = 0 to targets.size
-        targets.chunked(PING_CONCURRENCY).forEach { batch ->
-            currentCoroutineContext().ensureActive()
-            batch.forEach { p ->
-                _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
-            }
-            val wave = coroutineScope {
-                batch.map { p ->
-                    async(Dispatchers.IO) {
+        val total = targets.size
+        _pingProgress.value = 0 to total
+        targets.forEach { p ->
+            _pings.value = _pings.value + (p.id to AralCoreManager.PING_TESTING)
+        }
+        val results = java.util.Collections.synchronizedList(ArrayList<Pair<ProxyProfile, Int>>(total))
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val progressLock = Mutex()
+        val gate = Semaphore(PING_CONCURRENCY)
+        coroutineScope {
+            targets.forEach { p ->
+                launch(Dispatchers.IO) {
+                    gate.withPermit {
+                        currentCoroutineContext().ensureActive()
                         // Any failure inside a single test is that config's ping
                         // failure, not a crash of the whole batch.
                         val ms = runCatching { measureDelayMs(p) }
                             .getOrDefault(AralCoreManager.PING_FAIL)
-                        p to ms
+                        results.add(p to ms)
+                        progressLock.withLock {
+                            _pings.value = _pings.value + (p.id to ms)
+                            _pingProgress.value = done.incrementAndGet() to total
+                        }
                     }
-                }.awaitAll()
+                }
             }
-            results += wave
-            _pings.value = _pings.value + wave.associate { it.first.id to it.second }
-            tested += batch.size
-            _pingProgress.value = tested to targets.size
-            // Let the native core tear down its sockets before the next wave.
-            delay(PING_WAVE_PAUSE_MS)
         }
-        return results
+        return results.toList()
     }
 
     /**
@@ -1097,6 +1106,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBlockAds(value: Boolean) {
         viewModelScope.launch { store.setBlockAds(value) }
+    }
+
+    fun setTlsFragment(value: Boolean) {
+        viewModelScope.launch { store.setTlsFragment(value) }
     }
 
     fun setCountryFlags(value: Boolean) {

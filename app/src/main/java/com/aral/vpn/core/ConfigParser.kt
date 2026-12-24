@@ -41,7 +41,11 @@ data class ProxyProfile(
     val alterId: Int = 0,          // vmess only
     val source: String = "manual",
     val groupName: String = "",
-    val rawLink: String? = null
+    val rawLink: String? = null,
+    // WireGuard only (Xray wireguard outbound).
+    val presharedKey: String = "",
+    val localAddress: String = "",
+    val mtu: Int = 0
 )
 
 object ConfigParser {
@@ -60,6 +64,7 @@ object ConfigParser {
                 "hysteria2", "hy2" -> parseHysteria2(trimmed, source)
                 "tuic" -> parseTuic(trimmed, "tuic", source)
                 "juicity" -> parseTuic(trimmed, "juicity", source)
+                "wireguard", "wg", "warp" -> parseWireGuard(trimmed, source)
                 "socks", "socks5", "socks4" -> parseSocksHttp(trimmed, "socks", source)
                 "http", "https" -> parseSocksHttp(trimmed, "http", source)
                 else -> null
@@ -306,6 +311,43 @@ object ConfigParser {
         )
     }
 
+    // ------------------------------------------------------------ wireguard
+
+    /**
+     * WireGuard share link (the format v2rayN and most panels export):
+     * wireguard://PRIVATE_KEY@HOST:PORT?publickey=...&address=10.0.0.2/32&mtu=1420#name
+     * Also accepts the key names used by other panels (public-key, peer_public_key...).
+     * Xray-core carries it itself, so it works with the bundled core.
+     */
+    private fun parseWireGuard(link: String, source: String): ProxyProfile? {
+        val parsed = splitUri(link)
+        if (parsed.host.isEmpty()) return null
+        val p = parsed.params
+        val privateKey = parsed.userInfo.ifBlank {
+            p["privatekey"] ?: p["private-key"] ?: p["secretkey"] ?: ""
+        }
+        val publicKey = p["publickey"] ?: p["public-key"] ?: p["peer_public_key"]
+            ?: p["peerpublickey"] ?: p["peer-key"] ?: ""
+        if (privateKey.isBlank() || publicKey.isBlank()) return null
+        val address = p["address"] ?: p["local_address"] ?: p["local-address"] ?: "10.0.0.2/32"
+        return ProxyProfile(
+            id = "",
+            name = parsed.fragment.ifEmpty { "wg-${parsed.host}" },
+            protocol = "wireguard",
+            address = parsed.host,
+            port = parsed.port,
+            uuid = privateKey,
+            password = publicKey,
+            network = "udp",
+            tls = "none",
+            source = source,
+            rawLink = link,
+            presharedKey = p["presharedkey"] ?: p["preshared-key"] ?: p["pre_shared_key"] ?: "",
+            localAddress = address,
+            mtu = (p["mtu"] ?: "").toIntOrNull()?.coerceIn(576, 1500) ?: 0
+        )
+    }
+
     // ------------------------------------------------------------ share links
 
     /**
@@ -325,6 +367,7 @@ object ConfigParser {
                 "hysteria2", "hy2" -> buildHysteriaLink(p, name)
                 "tuic", "juicity" -> buildTuicLink(p, name)
                 "socks", "http" -> buildSocksLink(p, name)
+                "wireguard", "wg" -> buildWireGuardLink(p, name)
                 else -> p.rawLink
             }
         } catch (_: Throwable) {
@@ -439,6 +482,15 @@ object ConfigParser {
         }
     }
 
+    private fun buildWireGuardLink(p: ProxyProfile, name: String): String {
+        val params = mutableListOf<Pair<String, String?>>()
+        params += "publickey" to p.password
+        if (p.localAddress.isNotEmpty()) params += "address" to p.localAddress
+        if (p.presharedKey.isNotEmpty()) params += "presharedkey" to p.presharedKey
+        if (p.mtu > 0) params += "mtu" to p.mtu.toString()
+        return "wireguard://${enc(p.uuid)}@${p.address}:${p.port}?${queryOf(params)}#$name"
+    }
+
     // ---------------------------------------------------------------- utils
 
     private fun urlDecode(s: String): String =
@@ -525,6 +577,9 @@ fun ProxyProfile.toStorageJson(): JSONObject = JSONObject().apply {
     put("source", source)
     put("group", groupName)
     if (rawLink != null) put("rawLink", rawLink)
+    if (presharedKey.isNotEmpty()) put("presharedKey", presharedKey)
+    if (localAddress.isNotEmpty()) put("localAddress", localAddress)
+    if (mtu > 0) put("mtu", mtu)
 }
 
 /** Deserialize from persisted JSON. */
@@ -554,5 +609,8 @@ fun proxyProfileFromJson(o: JSONObject): ProxyProfile = ProxyProfile(
     alterId = o.optInt("alterId", 0),
     source = o.optString("source", "manual"),
     groupName = o.optString("group"),
-    rawLink = if (o.has("rawLink")) o.optString("rawLink") else null
+    rawLink = if (o.has("rawLink")) o.optString("rawLink") else null,
+    presharedKey = o.optString("presharedKey"),
+    localAddress = o.optString("localAddress"),
+    mtu = o.optInt("mtu", 0)
 )

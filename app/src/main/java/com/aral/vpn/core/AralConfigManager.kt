@@ -94,7 +94,9 @@ object AralConfigManager {
     )
 
     fun isProtocolSupported(profile: ProxyProfile): Boolean =
-        profile.protocol.lowercase() in setOf("vless", "vmess", "trojan", "ss", "socks", "http", "fox")
+        profile.protocol.lowercase() in setOf(
+            "vless", "vmess", "trojan", "ss", "socks", "http", "fox", "wireguard"
+        )
 
     // ------------------------------------------------------------------ full
 
@@ -106,7 +108,7 @@ object AralConfigManager {
         installSocksAuthenticator()
         configureInbounds(root, withTun = true, socksPort = settings.socksPort, auth = auth)
         configureDnsAndRouting(root, settings, profile)
-        root.put("outbounds", buildOutbounds(profile))
+        root.put("outbounds", buildOutbounds(profile, settings))
         return root.toString()
     }
 
@@ -126,7 +128,7 @@ object AralConfigManager {
         // share the app's SOCKS port: with a fixed port the second parallel test
         // fails to bind ("address already in use") and the whole batch errors out.
         configureInbounds(root, withTun = false, socksPort = socksPort, auth = newSocksAuth())
-        val outbounds = buildOutbounds(profile)
+        val outbounds = buildOutbounds(profile, settings)
         for (i in 0 until outbounds.length()) outbounds.getJSONObject(i).remove("mux")
         root.put("outbounds", outbounds)
         root.put("dns", JSONObject().put("servers", JSONArray().put(settings.remoteDns)))
@@ -281,9 +283,9 @@ object AralConfigManager {
 
     // ------------------------------------------------------------- outbounds
 
-    private fun buildOutbounds(profile: ProxyProfile): JSONArray {
+    private fun buildOutbounds(profile: ProxyProfile, appSettings: AppSettings): JSONArray {
         val outbounds = JSONArray()
-        outbounds.put(buildProxyOutbound(profile))
+        outbounds.put(buildProxyOutbound(profile, appSettings))
         outbounds.put(
             JSONObject()
                 .put("tag", TAG_DIRECT)
@@ -312,7 +314,7 @@ object AralConfigManager {
     }
 
     /** Simplified flat-settings outbound, exactly like v2rayNG CoreOutboundBuilder. */
-    private fun buildProxyOutbound(profile: ProxyProfile): JSONObject {
+    private fun buildProxyOutbound(profile: ProxyProfile, appSettings: AppSettings): JSONObject {
         val outbound = JSONObject().put("tag", TAG_PROXY).put("mux", JSONObject().put("enabled", false))
         val settings = JSONObject()
         val stream = JSONObject().put("network", profile.network.ifEmpty { "tcp" })
@@ -381,6 +383,34 @@ object AralConfigManager {
                 }
             }
 
+            // WireGuard: Xray's own wireguard outbound (no kernel TUN on Android).
+            "wireguard" -> {
+                outbound.put("protocol", "wireguard")
+                val addresses = JSONArray()
+                profile.localAddress.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .ifEmpty { listOf("10.0.0.2/32") }
+                    .forEach { addresses.put(it) }
+                val peer = JSONObject()
+                    .put("publicKey", profile.password)
+                    .put("endpoint", "${profile.address}:${profile.port}")
+                    .put(
+                        "allowedIPs",
+                        JSONArray().put("0.0.0.0/0").put("::/0")
+                    )
+                    .put("keepAlive", 25)
+                if (profile.presharedKey.isNotEmpty()) {
+                    peer.put("preSharedKey", profile.presharedKey)
+                }
+                settings
+                    .put("secretKey", profile.uuid)
+                    .put("address", addresses)
+                    .put("peers", JSONArray().put(peer))
+                    .put("mtu", if (profile.mtu > 0) profile.mtu else 1420)
+                    .put("noKernelTun", true)
+            }
+
             // Fox: the bundled Firefox VPN core's local SOCKS5 proxy.
             "fox" -> {
                 outbound.put("protocol", "socks")
@@ -409,9 +439,25 @@ object AralConfigManager {
         outbound.put("settings", settings)
 
         val proto = outbound.optString("protocol")
-        if (proto != "freedom" && proto != "socks" && proto != "http") {
+        if (proto != "freedom" && proto != "socks" && proto != "http" && proto != "wireguard") {
             populateTransportSettings(stream, profile)
             populateTlsSettings(stream, profile)
+            // DPI bypass: Xray's own ClientHello fragment (same idea as the
+            // fragment ways the reference tools use), only for TLS/REALITY.
+            if (appSettings.tlsFragment &&
+                (profile.tls.equals("tls", true) || profile.tls.equals("reality", true))
+            ) {
+                val sockopt = stream.optJSONObject("sockopt") ?: JSONObject().also {
+                    stream.put("sockopt", it)
+                }
+                sockopt.put(
+                    "fragment",
+                    JSONObject()
+                        .put("packets", "tlshello")
+                        .put("length", "100-200")
+                        .put("interval", "1-3")
+                )
+            }
             outbound.put("streamSettings", stream)
         }
         return outbound

@@ -51,13 +51,14 @@ object AralCoreManager {
     private val initialized = AtomicBoolean(false)
 
     /**
-     * The native core (libv2ray) shares global state between startLoop and
-     * measureOutboundDelay. Running a delay test at the exact moment a VPN
-     * starts (or two tests at the same moment) could crash or hang the app.
-     * Every native call is therefore serialized behind this lock and all
-     * failures are swallowed and reported as a failed ping.
+     * startLoop/stopLoop must not run while a delay test is in flight, so
+     * they take the write side of this lock. Delay tests only take the read
+     * side: like v2rayNG, several real pings may run at once (the Go core
+     * runs each in its own temporary Xray instance) — serializing them was
+     * what made testing a whole subscription so slow. All failures are
+     * swallowed and reported as a failed ping.
      */
-    private val nativeLock = java.util.concurrent.locks.ReentrantLock()
+    private val nativeLock = java.util.concurrent.locks.ReentrantReadWriteLock()
 
     /** In-memory ring buffer shown by the in-app log viewer. */
     private val logBuffer = ArrayDeque<String>()
@@ -173,11 +174,11 @@ object AralCoreManager {
             return false
         }
         return try {
-            nativeLock.lock()
+            nativeLock.writeLock().lock()
             try {
                 controller.startLoop(config, tunFd)
             } finally {
-                nativeLock.unlock()
+                nativeLock.writeLock().unlock()
             }
             if (!isRunning) {
                 lastError = "core failed to start"
@@ -197,11 +198,11 @@ object AralCoreManager {
     @Synchronized
     fun stopCoreLoop() {
         try {
-            nativeLock.lock()
+            nativeLock.writeLock().lock()
             try {
                 if (isRunning) controller.stopLoop()
             } finally {
-                nativeLock.unlock()
+                nativeLock.writeLock().unlock()
             }
         } catch (t: Throwable) {
             appendLog("core stop error: ${t.message}")
@@ -272,11 +273,11 @@ object AralCoreManager {
         return try {
             val config = AralConfigManager.buildSpeedtestConfig(profile, settings, port)
             try {
-                nativeLock.lockInterruptibly()
+                nativeLock.readLock().lockInterruptibly()
                 try {
                     Libv2ray.measureOutboundDelay(config, url)
                 } finally {
-                    nativeLock.unlock()
+                    nativeLock.readLock().unlock()
                 }
             } catch (t: InterruptedException) {
                 Thread.currentThread().interrupt()

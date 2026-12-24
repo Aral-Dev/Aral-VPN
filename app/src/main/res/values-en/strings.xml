@@ -368,6 +368,8 @@
     <string name="country_flags">Show server country flags</string>
     <string name="iran_bypass_hint">Only listed Iranian apps and packages ending in .ir skip the VPN.</string>
     <string name="block_ads">Block ads</string>
+    <string name="tls_fragment">TLS fragment (DPI bypass)</string>
+    <string name="tls_fragment_hint">Splits the TLS handshake into small pieces so DPI filters cannot read the server name. Turn it off if some servers fail to connect or speed drops.</string>
     <string name="fox_usage_rate">Used</string>
     <string name="fox_usage_total">Total quota</string>
     <string name="fox_accounts_summary_title">%1$d Firefox accounts</string>

@@ -228,6 +228,16 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ToggleRow(
+                    label = stringResource(R.string.tls_fragment),
+                    checked = settings.tlsFragment,
+                    onChange = { viewModel.setTlsFragment(it) }
+                )
+                Text(
+                    text = stringResource(R.string.tls_fragment_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ToggleRow(
                     label = stringResource(R.string.country_flags),
                     checked = settings.countryFlags,
                     onChange = { viewModel.setCountryFlags(it) }
