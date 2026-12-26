@@ -426,14 +426,24 @@ class AralVpnService : VpnService() {
             .setSession("ARAL VPN")
             // Same point-to-point VLAN as v2rayNG's default address config.
             .addAddress("10.10.14.1", 30)
+        // IPv6 must enter the tunnel too. The old builder only added IPv4
+        // routes, so every IPv6 packet of every app left directly on the real
+        // network — a full IPv6 leak even while "connected". v2rayNG/PattNG
+        // add the same fc00::1/126 address and a global IPv6 route.
+        runCatching { builder.addAddress("fc00::1", 126) }
+            .onFailure { AralCoreManager.appendLog("TUN IPv6 address refused: ${it.message}") }
         if (settings.bypassLan) {
             // Minimum routed list that excludes LAN — identical to v2rayNG.
             AralConfigManager.ROUTED_IP_LIST.forEach { cidr ->
                 val parts = cidr.split('/')
                 builder.addRoute(parts[0], parts[1].toInt())
             }
+            runCatching { builder.addRoute("2000::", 3) }
+                .onFailure { AralCoreManager.appendLog("TUN IPv6 route refused: ${it.message}") }
         } else {
             builder.addRoute("0.0.0.0", 0)
+            runCatching { builder.addRoute("::", 0) }
+                .onFailure { AralCoreManager.appendLog("TUN IPv6 route refused: ${it.message}") }
         }
         builder.addDnsServer(settings.remoteDns)
         if (settings.splitMode == 1) {

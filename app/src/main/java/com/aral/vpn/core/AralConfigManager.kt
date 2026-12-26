@@ -131,7 +131,11 @@ object AralConfigManager {
         val outbounds = buildOutbounds(profile, settings)
         for (i in 0 until outbounds.length()) outbounds.getJSONObject(i).remove("mux")
         root.put("outbounds", outbounds)
-        root.put("dns", JSONObject().put("servers", JSONArray().put(settings.remoteDns)))
+        root.put("dns", JSONObject().put("servers", JSONArray().apply {
+            put("https://1.1.1.1/dns-query")
+            put("https://8.8.8.8/dns-query")
+            if (settings.remoteDns.isNotBlank()) put(settings.remoteDns)
+        }))
         return root.toString()
     }
 
@@ -234,10 +238,15 @@ object AralConfigManager {
         // Mozilla's proxy (the Fox outbound) only carries TCP 80/443/8080/8443
         // and UDP on a few ports; plain DNS on UDP 53 would be refused. Use
         // DNS over HTTPS on port 443 through the tunnel instead.
+        // Fox's proxy and many mobile networks only carry TCP 443 reliably,
+        // and UDP 53 is throttled or dropped on Iranian mobile operators.
+        // Resolve with DNS-over-HTTPS through the tunnel first and keep the
+        // user's DNS server as the last fallback.
         val dnsServers = if (profile.protocol.equals("fox", ignoreCase = true)) {
             listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
         } else {
-            listOf(settings.remoteDns)
+            (listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query") + settings.remoteDns)
+                .filter { it.isNotBlank() }.distinct()
         }
         val dns = JSONObject()
             .put("hosts", hosts)
