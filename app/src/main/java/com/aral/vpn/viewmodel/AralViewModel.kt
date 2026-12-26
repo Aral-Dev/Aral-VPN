@@ -20,6 +20,7 @@ import com.aral.vpn.core.AralConfigManager
 import com.aral.vpn.core.AralCoreManager
 import com.aral.vpn.core.DailyUsage
 import com.aral.vpn.core.GeoIp
+import com.aral.vpn.core.IpLocation
 import com.aral.vpn.core.UserSubscription
 import com.aral.vpn.fox.FoxManager
 import com.aral.vpn.fox.FoxState
@@ -65,8 +66,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
          * handful at a time keeps the phone responsive and the ports healthy;
          * a larger number made the tail of long lists fail.
          */
-        /** Real pings running at once (v2rayNG's default is 16). */
-        const val PING_CONCURRENCY = 8
+        /** Real pings running at once (PattNG / v2rayNG use 16; 12 stays light). */
+        const val PING_CONCURRENCY = 12
 
         /** Breathing room between waves so the native core can tear down. */
         const val PING_WAVE_PAUSE_MS = 0L
@@ -140,6 +141,10 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private val _countryCodes = MutableStateFlow<Map<String, String>>(emptyMap())
     val countryCodes: StateFlow<Map<String, String>> = _countryCodes.asStateFlow()
 
+    /** Country/IP of this device's own real network (shown while the VPN is off). */
+    private val _selfGeo = MutableStateFlow<IpLocation?>(null)
+    val selfGeo: StateFlow<IpLocation?> = _selfGeo.asStateFlow()
+
     /** Groups whose configs are ordered by ping after a test. */
     private val _sortedGroups = MutableStateFlow<Set<String>>(emptySet())
     val sortedGroups: StateFlow<Set<String>> = _sortedGroups.asStateFlow()
@@ -195,6 +200,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
     private var fastestJob: Job? = null
     private var sitePingJob: Job? = null
     private var geoJob: Job? = null
+    private var selfGeoJob: Job? = null
     private val geoAttempted = mutableSetOf<String>()
 
     /** Individual manual ping jobs, one per config (a new tap replaces the old). */
@@ -238,6 +244,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     _needsReconnect.value = false
                     // The service flushes the last bytes on disconnect.
                     refreshUsage()
+                    // The real network is visible again: re-detect our own country.
+                    refreshSelfGeo()
                     if (pendingReconnect) {
                         pendingReconnect = false
                         connect()
@@ -304,6 +312,21 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             }
             _selectedId.value = selected
             _profiles.value = profiles
+            // Restore the last measured delays and the ping ordering, so leaving
+            // and reopening the app does not wipe the list and force a new
+            // full ping pass (the old flow made the user wait all over again).
+            val ids = profiles.map { it.id }.toSet()
+            val cachedPings = withContext(Dispatchers.IO) {
+                runCatching { store.readPingCache() }.getOrDefault(emptyMap())
+            }
+            if (cachedPings.isNotEmpty()) {
+                _pings.value = cachedPings.filter { (id, ms) ->
+                    id in ids && ms != AralCoreManager.PING_TESTING
+                }
+            }
+            _sortedGroups.value = withContext(Dispatchers.IO) {
+                runCatching { store.readSortedGroups() }.getOrDefault(emptySet())
+            }
             lastArlId = lastArl ?: selected?.takeIf {
                 it != FoxManager.FOX_ID
             }
@@ -318,6 +341,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             _countryCodes.value = store.readGeoCache()
             resolveCountryFlags(_profiles.value)
         }
+        // Own country of the real network, shown while the VPN is off.
+        refreshSelfGeo()
         viewModelScope.launch { _usage.value = store.readUsage() }
         // Keep the Fox connection profile in sync with the Fox core state.
         viewModelScope.launch {
@@ -376,11 +401,32 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         return if (AralConfigManager.vpnSocksAuth != null) _settings.value.socksPort else 0
     }
 
+    /**
+     * Detects the country this device exits from right now (own IP, city, ISP).
+     * Runs directly through the real network; the app itself is excluded from
+     * the VPN, so this also works while a tunnel is up. Failure keeps the old
+     * value and is retried on the next disconnect.
+     */
+    private fun refreshSelfGeo(proxyPort: Int = 0) {
+        if (selfGeoJob?.isActive == true) return
+        selfGeoJob = safeLaunch {
+            val loc = withContext(Dispatchers.IO) {
+                runCatching { GeoIp.lookupSelf(proxyPort) }.getOrNull()
+            }
+            if (loc != null && loc.code.isNotBlank()) {
+                _selfGeo.value = loc
+            }
+        }
+    }
+
     private fun resolveCountryFlags(profiles: List<ProxyProfile>) {
-        // Flags are optional: no lookup runs until the user turns them on.
-        if (!_settings.value.countryFlags) return
+        // With the flag list option off, still look up the selected config's
+        // country: the home hero shows its flag. When the list option is on,
+        // every config gets a country once (cached on disk).
+        val requested = if (_settings.value.countryFlags) profiles
+        else listOfNotNull(_selectedProfile.value)
         val cached = _countryCodes.value
-        val missing = profiles
+        val missing = requested
             .map { it.address }
             .distinct()
             .filter { it.isNotBlank() && it !in cached && geoAttempted.add(it) }
@@ -417,6 +463,16 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             _sortedGroups.value - groupKey
         } else {
             _sortedGroups.value + groupKey
+        }
+        val groups = _sortedGroups.value
+        safeLaunch { runCatching { store.saveSortedGroups(groups) } }
+    }
+
+    /** Stores the measured delays (testing sentinels excluded) on disk. */
+    private fun persistPingsNow(pings: Map<String, Int>) {
+        val clean = pings.filterValues { it != AralCoreManager.PING_TESTING }
+        safeLaunch {
+            runCatching { store.savePingCache(clean) }
         }
     }
 
@@ -820,6 +876,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _pings.value = _pings.value + (id to ms)
                 manualPingJobs.remove(id)
+                persistPingsNow(_pings.value)
             }
         }
         manualPingJobs[id] = job
@@ -841,6 +898,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
         _pings.value = _pings.value.filterValues { it != AralCoreManager.PING_TESTING }
         _sitePings.value = _sitePings.value.filterValues { it != AralCoreManager.PING_TESTING }
         _pingProgress.value = 0 to 0
+        persistPingsNow(_pings.value)
     }
 
     fun pingAll() {
@@ -856,6 +914,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                     _sortedGroups.value = _sortedGroups.value + _profiles.value
                         .map { if (it.source == "manual") "manual" else it.groupName }
                         .filter { it.isNotBlank() }
+                    val groups = _sortedGroups.value
+                    runCatching { store.saveSortedGroups(groups) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -911,6 +971,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                         progressLock.withLock {
                             _pings.value = _pings.value + (p.id to ms)
                             _pingProgress.value = done.incrementAndGet() to total
+                            persistPingsNow(_pings.value)
                         }
                     }
                 }
@@ -943,6 +1004,8 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
                 // The user asked for the list to tidy itself after a test.
                 if (generation == pingGeneration) {
                     _sortedGroups.value = _sortedGroups.value + name
+                    val groups = _sortedGroups.value
+                    runCatching { store.saveSortedGroups(groups) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1128,6 +1191,7 @@ class AralViewModel(app: Application) : AndroidViewModel(app) {
             else -> _profiles.value.firstOrNull { it.id == _selectedId.value }
                 ?: _profiles.value.firstOrNull()
         }
+        if (_profiles.value.isNotEmpty()) resolveCountryFlags(_profiles.value)
     }
 
     private fun buildFoxProfile(st: FoxState): ProxyProfile = ProxyProfile(

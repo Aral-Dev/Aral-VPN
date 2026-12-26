@@ -1,23 +1,19 @@
 package com.aral.vpn.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Typeface
-import androidx.compose.animation.core.LinearEasing
+import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,247 +32,305 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.sin
-
-/** One cell of a flag drawn as a dot matrix. */
-private data class FlagDot(val col: Int, val row: Int, val color: Color, val lit: Boolean)
-
-private const val FLAG_COLS = 18
-private const val FLAG_ROWS = 11
-
-/** Regional-indicator flag emoji for a two-letter country code ("" when invalid). */
-private fun flagEmoji(code: String): String {
-    val c = code.trim().uppercase(Locale.US)
-    if (c.length != 2 || c.any { it !in 'A'..'Z' }) return ""
-    val base = 0x1F1E6
-    return buildString(4) {
-        c.forEach { appendCodePoint(base + (it - 'A')) }
-    }
-}
-
-/**
- * Turns the country's flag emoji into a dot grid: the emoji is drawn once on a
- * small offscreen bitmap and each cell's colour is sampled at its centre.
- * This gives every country's flag without shipping image assets, and a
- * missing or unreadable emoji simply leaves all dots unlit so the caller can
- * show a neutral pattern.
- */
-private fun sampleFlagDots(code: String): List<FlagDot> {
-    val upper = code.trim().uppercase(Locale.US)
-    val empty = emptyList<FlagDot>()
-    if (upper.length != 2 || upper.any { it !in 'A'..'Z' }) return empty
-    return runCatching {
-        val cell = 10
-        val w = FLAG_COLS * cell
-        val h = FLAG_ROWS * cell
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 100f
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT
-        }
-        val text = flagEmoji(upper)
-        val fm = paint.fontMetrics
-        val textHeight = (fm.descent - fm.ascent).coerceAtLeast(1f)
-        val textWidth = paint.measureText(text).coerceAtLeast(1f)
-        val scale = minOf(w * 0.98f / textWidth, h * 0.98f / textHeight)
-        paint.textSize = (100f * scale).coerceAtLeast(8f)
-        val fm2 = paint.fontMetrics
-        val baseline = h / 2f - (fm2.ascent + fm2.descent) / 2f
-        canvas.drawText(text, w / 2f, baseline, paint)
-        val pixels = IntArray(w * h)
-        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-        bmp.recycle()
-        val dots = ArrayList<FlagDot>(FLAG_COLS * FLAG_ROWS)
-        for (row in 0 until FLAG_ROWS) {
-            for (col in 0 until FLAG_COLS) {
-                val px = (col * cell + cell / 2).coerceIn(0, w - 1)
-                val py = (row * cell + cell / 2).coerceIn(0, h - 1)
-                val p = pixels[py * w + px]
-                val alpha = android.graphics.Color.alpha(p)
-                if (alpha > 80) {
-                    dots += FlagDot(col, row, Color(p).copy(alpha = 1f), true)
-                }
-            }
-        }
-        dots
-    }.getOrDefault(empty)
-}
 
 /** Localised country name for a two-letter code, or "" when unknown. */
 fun countryName(code: String?): String {
     val c = code?.trim()?.uppercase(Locale.US).orEmpty()
     if (c.length != 2 || c.any { it !in 'A'..'Z' }) return ""
     return runCatching {
-        val locale = Locale.Builder().setRegion(c).build()
-        locale.getDisplayCountry(Locale.getDefault())
+        Locale.Builder().setRegion(c).build().getDisplayCountry(Locale.getDefault())
     }.getOrNull().orEmpty()
 }
 
 /**
- * The hero card of the Home screens: the selected country's flag drawn as an
- * animated dot matrix (like the reference VPN clients), its name, and the
- * current latency. When no country is known it shows a calm dot wave in the
- * theme's accent colour instead.
+ * The bundled flag pictures (assets/flags/<code>.png). They are decoded once
+ * per country and kept in a small LRU cache; a missing file simply returns
+ * null so the card can show a neutral globe instead.
+ */
+private object FlagAssets {
+    private val cache = object : LinkedHashMap<String, ImageBitmap?>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>?): Boolean =
+            size > 48
+    }
+
+    fun load(context: Context, code: String): ImageBitmap? {
+        val c = code.trim().lowercase(Locale.US)
+        if (c.length != 2 || c.any { it !in 'a'..'z' }) return null
+        synchronized(cache) { if (cache.containsKey(c)) return cache[c] }
+        val bitmap = runCatching {
+            context.assets.open("flags/$c.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+        }.getOrNull()
+        synchronized(cache) { cache[c] = bitmap }
+        return bitmap
+    }
+}
+
+/**
+ * Hero card for the ARAL and FOX home screens.
+ *
+ * It replaces the old globe: the real flag picture of the exit country (or of
+ * the user's own country while the VPN is off) sits in a rounded "flag tile"
+ * with a live status dot and a soft halo that breathes while connected. Next
+ * to it: an eyebrow (exit / your location), the big country name, the server
+ * or city line and the ping chip. A detail line below can carry the IP / ISP.
  */
 @Composable
 fun CountryFlagCard(
     countryCode: String?,
     title: String,
     subtitle: String? = null,
+    eyebrow: String? = null,
+    detail: String? = null,
+    statusText: String? = null,
     active: Boolean = false,
+    connecting: Boolean = false,
     pingText: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
-    val dots = remember(code) { sampleFlagDots(code) }
-    val hasFlag = dots.isNotEmpty()
+    val flag = remember(code) { FlagAssets.load(context, code) }
+    val name = remember(code) { countryName(code) }
+    val heading = name.ifBlank { title }
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
     val accent = scheme.primary
-    val name = countryName(code)
-    val heading = name.ifBlank { title }
-    val phase by rememberInfiniteTransition(label = "flag").animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "flagPhase"
-    )
     val cardShape = RoundedCornerShape(28.dp)
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.62f)
-                .clip(cardShape)
-                .background(if (dark) Color(0xFF0B0C0E) else Color(0xFFF8F5F0))
-                .border(
-                    width = 1.dp,
-                    color = scheme.outline.copy(alpha = if (dark) 0.35f else 0.5f),
-                    shape = cardShape
+    val tileShape = RoundedCornerShape(16.dp)
+
+    val pulse by rememberInfiniteTransition(label = "flagPulse").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "flagGlow"
+    )
+    val dotColor = when {
+        active -> Color(0xFF37D67A)
+        connecting -> Color(0xFFF5A623)
+        else -> scheme.outline
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        accent.copy(alpha = if (dark) 0.34f else 0.20f),
+                        scheme.surface.copy(alpha = if (dark) 0.92f else 0.96f)
+                    )
                 )
-                .padding(horizontal = 18.dp, vertical = 18.dp)
-        ) {
-            if (!pingText.isNullOrBlank()) {
+            )
+            .border(
+                width = 1.dp,
+                color = accent.copy(alpha = if (dark) 0.32f else 0.22f),
+                shape = cardShape
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            if (statusText != null || pingText != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = if (dark) 0.10f else 0.75f))
-                        .border(
-                            1.dp,
-                            Color.White.copy(alpha = if (dark) 0.16f else 0.9f),
-                            RoundedCornerShape(50)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    if (statusText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(scheme.surface.copy(alpha = if (dark) 0.55f else 0.80f))
+                                .border(
+                                    1.dp,
+                                    scheme.outline.copy(alpha = 0.35f),
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = scheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (!pingText.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(scheme.surface.copy(alpha = if (dark) 0.55f else 0.80f))
+                                .border(
+                                    1.dp,
+                                    scheme.outline.copy(alpha = 0.35f),
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = pingText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = scheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Flag tile with halo + live status dot.
+                Box(
+                    modifier = Modifier.size(width = 98.dp, height = 70.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (active) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .alpha(pulse)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(accent.copy(alpha = 0.30f))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(tileShape)
+                            .background(scheme.surfaceVariant.copy(alpha = if (dark) 0.55f else 0.9f))
+                    ) {
+                        if (flag != null) {
+                            Image(
+                                bitmap = flag,
+                                contentDescription = name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = accent.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                    }
                     Box(
                         Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (active) Color(0xFF37D67A) else scheme.outline)
+                            .fillMaxSize()
+                            .border(
+                                width = 1.5.dp,
+                                color = Color.White.copy(alpha = if (dark) 0.28f else 0.75f),
+                                shape = tileShape
+                            )
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = pingText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (dark) Color.White else scheme.onSurface,
-                        maxLines = 1
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                            .border(2.dp, scheme.surface, CircleShape)
                     )
                 }
-            }
-            Canvas(Modifier.fillMaxSize()) {
-                val gapX = size.width / FLAG_COLS
-                val gapY = size.height / FLAG_ROWS
-                val maxR = minOf(gapX, gapY) * 0.36f
-                if (hasFlag) {
-                    // Unlit cells: faint dark dots, like the reference card.
-                    for (row in 0 until FLAG_ROWS) {
-                        for (col in 0 until FLAG_COLS) {
-                            drawCircle(
-                                color = Color.White.copy(alpha = if (dark) 0.045f else 0.06f),
-                                radius = maxR * 0.62f,
-                                center = Offset((col + 0.5f) * gapX, (row + 0.5f) * gapY)
-                            )
-                        }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    if (!eyebrow.isNullOrBlank()) {
+                        Text(
+                            text = eyebrow,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
                     }
-                    for (d in dots) {
-                        if (!d.lit) continue
-                        val wave = 0.80f + 0.20f * sin(phase + d.col * 0.36f + d.row * 0.52f)
-                        drawCircle(
-                            color = d.color,
-                            radius = maxR * wave,
-                            center = Offset((d.col + 0.5f) * gapX, (d.row + 0.5f) * gapY)
+                    Text(
+                        text = heading.ifBlank { "ARAL VPN" },
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
-                    // Unknown country: a soft accent wave instead of a flag.
-                    for (row in 0 until FLAG_ROWS) {
-                        for (col in 0 until FLAG_COLS) {
-                            val edge = 1f - abs(row - (FLAG_ROWS - 1) / 2f) / (FLAG_ROWS * 0.62f)
-                            val wave = 0.5f + 0.5f * sin(phase * 1.15f - col * 0.42f + row * 0.28f)
-                            val alpha = ((0.16f + 0.62f * wave) * edge.coerceIn(0.12f, 1f))
-                                .coerceIn(0f, 1f)
-                            drawCircle(
-                                color = accent.copy(alpha = alpha),
-                                radius = maxR * (0.55f + 0.32f * wave),
-                                center = Offset((col + 0.5f) * gapX, (row + 0.5f) * gapY)
-                            )
-                        }
-                    }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = heading.ifBlank { "ARAL VPN" },
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.sp,
-                fontFamily = FontFamily.Monospace
-            ),
-            color = scheme.onBackground,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        )
-        val sub = listOfNotNull(
-            title.takeIf { it.isNotBlank() && !it.equals(heading, true) },
-            subtitle?.takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
-        if (sub.isNotBlank()) {
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+
+            if (!detail.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.surface.copy(alpha = if (dark) 0.45f else 0.65f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }

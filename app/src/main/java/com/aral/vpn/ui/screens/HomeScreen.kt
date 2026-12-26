@@ -81,6 +81,7 @@ import com.aral.vpn.ui.components.AralTopBar
 import com.aral.vpn.ui.components.ConnectButton
 import com.aral.vpn.ui.components.ConnectionGraphCard
 import com.aral.vpn.ui.components.CountryFlagCard
+import com.aral.vpn.ui.components.countryName
 import com.aral.vpn.ui.components.PingDot
 import com.aral.vpn.ui.components.pingText
 import com.aral.vpn.ui.components.StatusChip
@@ -107,6 +108,7 @@ fun HomeScreen(
     val speedHistory by viewModel.speedHistory.collectAsState()
     val fastestRunning by viewModel.fastestRunning.collectAsState()
     val countryCodes by viewModel.countryCodes.collectAsState()
+    val selfGeo by viewModel.selfGeo.collectAsState()
     val needsReconnect by viewModel.needsReconnect.collectAsState()
 
     // VPN permission flow
@@ -184,19 +186,57 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Country hero: the selected exit country's flag as a dot matrix.
+        // Country hero: the selected exit country's real flag while connected;
+        // while the VPN is off it shows the user's own detected country, IP
+        // and ISP, so the real location is never hidden behind a server flag.
         item {
+            val connected = connState == ConnState.CONNECTED
+            val connecting = connState == ConnState.CONNECTING
+            val tunnelActive = connected || connecting
+            val self = selfGeo
+            val heroCode = if (tunnelActive) selectedCountry ?: self?.code
+            else self?.code ?: selectedCountry
+            val exitName = countryName(selectedCountry)
+            val selfName = countryName(self?.code)
+            val heroTitle = if (tunnelActive) {
+                exitName.ifBlank { selectedProfile?.name ?: stringResource(R.string.app_name) }
+            } else {
+                selfName.ifBlank { stringResource(R.string.app_name) }
+            }
+            val heroSub = when {
+                tunnelActive -> selectedProfile?.name
+                self == null -> stringResource(R.string.hero_detecting)
+                else -> listOfNotNull(
+                    self.city.takeIf { it.isNotBlank() },
+                    self.ip.takeIf { it.isNotBlank() }
+                ).joinToString(" • ").ifBlank { stringResource(R.string.hero_own_network) }
+            }
+            val heroDetail = if (tunnelActive) null else self?.let { loc ->
+                listOfNotNull(
+                    loc.isp.takeIf { it.isNotBlank() },
+                    stringResource(R.string.hero_tap_connect_hint)
+                ).joinToString(" • ")
+            }
             CountryFlagCard(
-                countryCode = selectedCountry,
-                title = selectedProfile?.name ?: stringResource(R.string.app_name),
-                subtitle = when (connState) {
-                    ConnState.CONNECTED -> stringResource(R.string.status_connected)
-                    ConnState.CONNECTING -> stringResource(R.string.status_connecting)
-                    ConnState.STOPPING -> stringResource(R.string.status_stopping)
-                    ConnState.DISCONNECTED -> stringResource(R.string.status_disconnected)
-                },
-                active = connState == ConnState.CONNECTED,
-                pingText = if (selectedPing == null) null else pingText(selectedPing)
+                countryCode = heroCode,
+                eyebrow = stringResource(
+                    if (tunnelActive) R.string.hero_exit_location
+                    else R.string.hero_your_location
+                ),
+                title = heroTitle,
+                subtitle = heroSub,
+                detail = heroDetail,
+                statusText = stringResource(
+                    when (connState) {
+                        ConnState.CONNECTED -> R.string.status_connected
+                        ConnState.CONNECTING -> R.string.status_connecting
+                        ConnState.STOPPING -> R.string.status_stopping
+                        ConnState.DISCONNECTED -> R.string.status_disconnected
+                    }
+                ),
+                active = connected,
+                connecting = connecting,
+                pingText = selectedPing?.let { pingText(it) }
             )
         }
         // Connection hero

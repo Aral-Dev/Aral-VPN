@@ -14,6 +14,15 @@ import java.util.concurrent.TimeUnit
 
 data class GeoCountry(val code: String, val name: String)
 
+/** Where this device appears to the internet right now (own IP, city, ISP). */
+data class IpLocation(
+    val ip: String = "",
+    val code: String = "",
+    val country: String = "",
+    val city: String = "",
+    val isp: String = ""
+)
+
 /**
  * Resolves the country of a config's server so the list can show a flag.
  *
@@ -89,6 +98,75 @@ object GeoIp {
             val code = json.optString("country_code")
             if (code.length != 2) return null
             GeoCountry(code.uppercase(), json.optString("country"))
+        }
+    }.getOrNull()
+
+    /**
+     * Detects the country the current real network exits from, so the home
+     * screen can show the user's own flag while the VPN is off.
+     *
+     * Tries ipwho.is first (country, city, ISP), then Cloudflare's plain-text
+     * trace (ip + country) and finally api.country.is. All are key-less and
+     * HTTPS; [proxyPort] can route the lookup through the local tunnel.
+     */
+    suspend fun lookupSelf(proxyPort: Int = 0): IpLocation? = withContext(Dispatchers.IO) {
+        querySelfIpWhoIs(proxyPort)
+            ?: querySelfCloudflare(proxyPort)
+            ?: querySelfCountryIs(proxyPort)
+    }
+
+    private fun querySelfIpWhoIs(proxyPort: Int): IpLocation? = runCatching {
+        val request = Request.Builder()
+            .url("https://ipwho.is/")
+            .header("User-Agent", "ARAL-VPN")
+            .build()
+        clientFor(proxyPort).newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string() ?: return null
+            val json = JSONObject(body)
+            if (!json.optBoolean("success", false)) return null
+            val code = json.optString("country_code").uppercase()
+            if (code.length != 2) return null
+            IpLocation(
+                ip = json.optString("ip"),
+                code = code,
+                country = json.optString("country"),
+                city = json.optString("city"),
+                isp = json.optJSONObject("connection")?.optString("isp").orEmpty()
+            )
+        }
+    }.getOrNull()
+
+    private fun querySelfCloudflare(proxyPort: Int): IpLocation? = runCatching {
+        val request = Request.Builder()
+            .url("https://www.cloudflare.com/cdn-cgi/trace")
+            .header("User-Agent", "ARAL-VPN")
+            .build()
+        clientFor(proxyPort).newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string() ?: return null
+            val map = body.lineSequence().mapNotNull { line ->
+                val i = line.indexOf('=')
+                if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
+            }.toMap()
+            val code = map["loc"].orEmpty().uppercase()
+            if (code.length != 2) return null
+            IpLocation(ip = map["ip"].orEmpty(), code = code)
+        }
+    }.getOrNull()
+
+    private fun querySelfCountryIs(proxyPort: Int): IpLocation? = runCatching {
+        val request = Request.Builder()
+            .url("https://api.country.is/")
+            .header("User-Agent", "ARAL-VPN")
+            .build()
+        clientFor(proxyPort).newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string() ?: return null
+            val json = JSONObject(body)
+            val code = json.optString("country").uppercase()
+            if (code.length != 2) return null
+            IpLocation(ip = json.optString("ip"), code = code)
         }
     }.getOrNull()
 

@@ -375,4 +375,9 @@
     <string name="fox_accounts_summary_title">%1$d Firefox accounts</string>
     <string name="fox_accounts_enabled">%1$d active</string>
     <string name="split_no_apps">No app is selected for "Only selected apps". Choose at least one app in Settings or turn split tunneling off.</string>
+    <string name="hero_your_location">Your location</string>
+    <string name="hero_exit_location">Exit location</string>
+    <string name="hero_detecting">Detecting your location…</string>
+    <string name="hero_own_network">Your real network (VPN off)</string>
+    <string name="hero_tap_connect_hint">Connect to hide your real IP and location</string>
 </resources>

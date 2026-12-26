@@ -375,4 +375,9 @@
     <string name="fox_accounts_summary_title">%1$d حساب فایرفاکس</string>
     <string name="fox_accounts_enabled">%1$d حساب فعال</string>
     <string name="split_no_apps">هیچ برنامه‌ای برای «فقط برنامه‌های انتخابی» انتخاب نشده است. در تنظیمات دست‌کم یک برنامه انتخاب کن یا حالت پروکسی تفکیکی را خاموش کن.</string>
+    <string name="hero_your_location">موقعیت شما</string>
+    <string name="hero_exit_location">موقعیت خروج</string>
+    <string name="hero_detecting">در حال تشخیص موقعیت شما…</string>
+    <string name="hero_own_network">شبکهٔ واقعی شما (بدون VPN)</string>
+    <string name="hero_tap_connect_hint">برای پنهان‌کردن IP و موقعیت واقعی، وصل شوید</string>
 </resources>

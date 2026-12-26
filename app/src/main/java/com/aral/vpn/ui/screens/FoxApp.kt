@@ -124,6 +124,7 @@ import com.aral.vpn.ui.components.DepthSurface
 import com.aral.vpn.ui.components.GlassNavBar
 import com.aral.vpn.ui.components.GlassNavItem
 import com.aral.vpn.ui.components.CountryFlagCard
+import com.aral.vpn.ui.components.countryName
 import com.aral.vpn.ui.components.ThemeToggle
 import com.aral.vpn.ui.theme.AralSerif
 import com.aral.vpn.ui.theme.PingGreen
@@ -370,6 +371,7 @@ private fun FoxHomeTab(
     val down by viewModel.downSpeed.collectAsState()
     val active = fox.accounts.firstOrNull { it.active } ?: fox.accounts.firstOrNull()
     val recommended = stringResource(R.string.fox_recommended)
+    val selfGeo by viewModel.selfGeo.collectAsState()
 
     fun retry() {
         scope.launch {
@@ -397,14 +399,58 @@ private fun FoxHomeTab(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Country hero.
+        // Country hero: the FOX exit country while connected; while the VPN
+        // is off the user's own detected country (flag, city, IP, ISP).
         item {
+            val connected = connState == ConnState.CONNECTED
+            val connecting = connState == ConnState.CONNECTING
+            val tunnelActive = connected || connecting
+            val self = selfGeo
+            val heroCode = if (tunnelActive) flagCode ?: self?.code else self?.code ?: flagCode
+            val foxCountry = countryName(flagCode)
+            val selfCountry = countryName(self?.code)
+            val heroTitle = if (tunnelActive) {
+                foxCountry.ifBlank { flagName }
+            } else {
+                selfCountry.ifBlank { stringResource(R.string.app_name) }
+            }
+            val heroSub = when {
+                tunnelActive -> listOfNotNull(
+                    flagName.takeIf { foxCountry.isNotBlank() },
+                    flagSub
+                ).joinToString(" • ").ifBlank { flagName }
+                self == null -> stringResource(R.string.hero_detecting)
+                else -> listOfNotNull(
+                    self.city.takeIf { it.isNotBlank() },
+                    self.ip.takeIf { it.isNotBlank() }
+                ).joinToString(" • ").ifBlank { stringResource(R.string.hero_own_network) }
+            }
+            val heroDetail = if (tunnelActive) null else self?.let { loc ->
+                listOfNotNull(
+                    loc.isp.takeIf { it.isNotBlank() },
+                    stringResource(R.string.hero_tap_connect_hint)
+                ).joinToString(" • ")
+            }
             CountryFlagCard(
-                countryCode = flagCode,
-                title = flagName,
-                subtitle = flagSub,
-                active = connState == ConnState.CONNECTED,
-                pingText = selectedLoc?.pingMs?.takeIf { it > 0 }?.let { "$it ms" }
+                countryCode = heroCode,
+                eyebrow = stringResource(
+                    if (tunnelActive) R.string.hero_exit_location
+                    else R.string.hero_your_location
+                ),
+                title = heroTitle,
+                subtitle = heroSub,
+                detail = heroDetail,
+                statusText = stringResource(
+                    when (connState) {
+                        ConnState.CONNECTED -> R.string.status_connected
+                        ConnState.CONNECTING -> R.string.status_connecting
+                        ConnState.STOPPING -> R.string.status_stopping
+                        ConnState.DISCONNECTED -> R.string.status_disconnected
+                    }
+                ),
+                active = connected,
+                connecting = connecting,
+                pingText = if (tunnelActive) selectedLoc?.pingMs?.takeIf { it > 0 }?.let { "$it ms" } else null
             )
         }
         if (fox.starting || fox.error != null || !fox.running) {

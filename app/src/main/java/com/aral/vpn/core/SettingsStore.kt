@@ -34,8 +34,8 @@ data class AppSettings(
     val iranBypass: Boolean = false,
     /** Block ad and tracker domains through the Xray geosite rule. */
     val blockAds: Boolean = false,
-    /** Show the server country flag; off by default (no extra lookups). */
-    val countryFlags: Boolean = false,
+    /** Show the server country flag next to configs (country is looked up once). */
+    val countryFlags: Boolean = true,
     /** Split the TLS ClientHello (fragment) to get past DPI filters. */
     val tlsFragment: Boolean = false
 )
@@ -88,6 +88,12 @@ class SettingsStore(private val context: Context) {
 
         /** Config server address → ISO country code, so flags load instantly. */
         val KEY_GEO_CACHE = stringPreferencesKey("geo_cache")
+
+        /** Config id → last measured delay (ms), kept across app restarts. */
+        val KEY_PING_CACHE = stringPreferencesKey("ping_cache")
+
+        /** Groups the user ordered by ping after a test. */
+        val KEY_SORTED_GROUPS = stringPreferencesKey("sorted_groups")
     }
 
     val settings: Flow<AppSettings> = context.aralDataStore.data.map { p ->
@@ -108,7 +114,7 @@ class SettingsStore(private val context: Context) {
             autoSyncSubs = p[KEY_AUTO_SYNC_SUBS] ?: true,
             iranBypass = p[KEY_IRAN_BYPASS] ?: false,
             blockAds = p[KEY_BLOCK_ADS] ?: false,
-            countryFlags = p[KEY_COUNTRY_FLAGS] ?: false,
+            countryFlags = p[KEY_COUNTRY_FLAGS] ?: true,
             tlsFragment = p[KEY_TLS_FRAGMENT] ?: false
         )
     }
@@ -365,6 +371,39 @@ class SettingsStore(private val context: Context) {
             cache.forEach { (address, code) -> put(address, code) }
         }.toString()
         context.aralDataStore.edit { it[KEY_GEO_CACHE] = json }
+    }
+
+    // ------------------------------------------------------- ping cache
+
+    /** Last measured delay per config id; empty on the first run. */
+    suspend fun readPingCache(): Map<String, Int> = try {
+        val raw = context.aralDataStore.data.first()[KEY_PING_CACHE] ?: "{}"
+        val obj = JSONObject(raw)
+        obj.keys().asSequence().associateWith { obj.optInt(it) }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    suspend fun savePingCache(pings: Map<String, Int>) {
+        val json = JSONObject().apply {
+            pings.forEach { (id, ms) -> put(id, ms) }
+        }.toString()
+        context.aralDataStore.edit { it[KEY_PING_CACHE] = json }
+    }
+
+    // ----------------------------------------------------- sorted groups
+
+    suspend fun readSortedGroups(): Set<String> = try {
+        val raw = context.aralDataStore.data.first()[KEY_SORTED_GROUPS] ?: "[]"
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.toSet()
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    suspend fun saveSortedGroups(groups: Set<String>) {
+        val json = JSONArray().apply { groups.forEach { put(it) } }.toString()
+        context.aralDataStore.edit { it[KEY_SORTED_GROUPS] = json }
     }
 
     // ---------------------------------------------------------------- utils
