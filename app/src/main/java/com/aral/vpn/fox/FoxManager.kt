@@ -474,8 +474,32 @@ object FoxManager {
             val old = if (file.exists()) file.readText() else ""
             val oldSni = old.lineSequence().firstOrNull { it.startsWith("sni=") }
                 ?.substringAfter("sni=")?.trim().orEmpty()
+            val oldPing = old.lineSequence().firstOrNull { it.startsWith("ping=") }
+                ?.trim().orEmpty()
             val keepSni = if (way.picksSni) sni else oldSni
-            file.writeText("way=${way.label}\nsni=$keepSni\n")
+            file.writeText("way=${way.label}\nsni=$keepSni\n$oldPing\n")
+        }
+    }
+
+    /** Time of the last saved location ping (ms), kept across app restarts. */
+    private fun rememberedPingAt(): Long {
+        val text = runCatching { warpStateFile?.takeIf { it.exists() }?.readText().orEmpty() }
+            .getOrDefault("")
+        return text.lineSequence()
+            .firstOrNull { it.startsWith("ping=") }
+            ?.substringAfter("ping=")?.trim()?.toLongOrNull() ?: 0L
+    }
+
+    /**
+     * Saves the ping timestamp beside the WARP way, so reopening the app in
+     * under ten minutes does not trigger another full location ping pass.
+     */
+    private fun rememberPing(at: Long) {
+        val file = warpStateFile ?: return
+        runCatching {
+            val old = if (file.exists()) file.readLines() else emptyList()
+            val kept = old.filter { it.isNotBlank() && !it.startsWith("ping=") }
+            file.writeText((kept + "ping=$at").joinToString("\n") + "\n")
         }
     }
 
@@ -576,8 +600,37 @@ object FoxManager {
 
     // ------------------------------------------------------------- process
 
+    /**
+     * Kills engine processes of this app that were left behind by a previous
+     * app process (after a crash, force-stop race or update). Only processes
+     * whose command line is this app's own libaether.so are touched.
+     */
+    private fun reapOrphanWarpEngines(ctx: Context) {
+        if (warpProcess != null) return
+        val myPid = android.os.Process.myPid()
+        val pkg = ctx.packageName
+        val dirs = runCatching { File("/proc").listFiles() }.getOrNull() ?: return
+        for (d in dirs) {
+            val pid = d.name.toIntOrNull() ?: continue
+            if (pid == myPid || pid <= 1) continue
+            val cmd = runCatching { File(d, "cmdline").readBytes() }.getOrNull() ?: continue
+            if (cmd.isEmpty()) continue
+            val text = String(cmd, Charsets.UTF_8)
+            if (!text.contains("libaether.so") || !text.contains(pkg)) continue
+            runCatching {
+                android.os.Process.sendSignal(pid, 9)
+                Log.i(TAG, "reaped orphan WARP engine pid=$pid")
+            }
+        }
+    }
+
     /** Starts the engine on a free loopback port; false when it cannot start. */
     private fun startWarpEngineLocked(ctx: Context, bin: File, way: WarpWay, sni: String): Boolean {
+        // An engine left behind by a killed app process still holds its
+        // loopback port (Rust ignores SIGPIPE and has no parent-death check).
+        // Kill such orphans of this app before picking a port (ArasClient does
+        // the same), so the port stays stable and no battery is wasted.
+        reapOrphanWarpEngines(ctx)
         val port = freeWarpPort()
         if (port <= 0) return false
         val dir = File(ctx.filesDir, "fox/warp").apply { mkdirs() }
@@ -870,6 +923,19 @@ object FoxManager {
         val ctx = context.applicationContext
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libaether.so")
         if (!bin.exists()) return false
+        // After a full failed round (WARP blocked on this network) do not
+        // make a connect or a ping test wait the whole budget: give the
+        // engine a few seconds, then let the core try the direct path while
+        // the supervisor keeps rotating ways in the background.
+        if (!isWarpReady() && warpFailRounds > 0) {
+            val short = minOf(timeoutMs, 6_000L)
+            val shortDeadline = System.currentTimeMillis() + short
+            while (true) {
+                if (ensureWarp(ctx)) return true
+                if (System.currentTimeMillis() >= shortDeadline) return false
+                Thread.sleep(250)
+            }
+        }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
             if (ensureWarp(ctx)) return true
@@ -1259,8 +1325,9 @@ object FoxManager {
         val hasFigures = locations.any { it.pingMs > 0 || it.pingError.isNotBlank() }
         if (!hasFigures) return true
         // The core keeps its last complete measurement, so figures from an
-        // earlier app session are still fresh while their age allows.
-        val last = maxOf(lastPingAt, _state.value.pingedAt)
+        // earlier app session are still fresh while their age allows. Our own
+        // saved timestamp covers cores that do not report pinged_at.
+        val last = maxOf(lastPingAt, _state.value.pingedAt, rememberedPingAt())
         return last == 0L || System.currentTimeMillis() - last > maxAgeMs
     }
 
@@ -1305,6 +1372,7 @@ object FoxManager {
                 try {
                     runPingStream(runFresh)
                     lastPingAt = System.currentTimeMillis()
+                    rememberPing(lastPingAt)
                 } catch (t: Throwable) {
                     if (!pingAgain && !pingCancelled) {
                         failure = t
@@ -1443,6 +1511,7 @@ object FoxManager {
             )
         }
         lastPingAt = at
+        rememberPing(at)
     }
 
     // ---------------------------------------------------------------- settings
@@ -1515,7 +1584,7 @@ object FoxManager {
         }
         // When Mozilla's servers are blocked, the WARP tunnel carries them;
         // give it a moment before turning the proxy on.
-        runCatching { awaitWarp(context, 30_000L) }
+        runCatching { awaitWarp(context, 20_000L) }
         refresh()
         if (_state.value.accounts.isEmpty()) {
             throw IllegalStateException("NO_ACCOUNT")
